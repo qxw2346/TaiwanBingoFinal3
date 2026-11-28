@@ -27,9 +27,9 @@ class BingoDataFetcher {
     )
     // Short bounded network waits keep live refresh responsive on mobile networks.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .build()
     suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult = withContext(Dispatchers.IO) {
         coroutineScope {
@@ -111,6 +111,18 @@ class BingoDataFetcher {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Taipei"))
         for (dayOffset in 0 until days) {
             val dateStr = sdf.format(cal.time)
+            if (dayOffset == 0) {
+                // Fast path: the dedicated latest-result endpoint is sufficient for
+                // foreground refresh. Full history catch-up still reads date pages.
+                val latestSuccess = tryFetchOfficialUrl(
+                    "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/LatestBingoResult",
+                    results
+                )
+                if (days == 1 && latestSuccess) {
+                    return results.distinctBy { it.drawNo }
+                }
+            }
+
             var daySuccess = tryFetchOfficialUrl(
                 "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" + dateStr + "&pageNum=1&pageSize=210",
                 results
@@ -125,15 +137,10 @@ class BingoDataFetcher {
                     daySuccess = true
                 }
             } else if (days > 1) {
-                // During historical backfill, retrieve the next official API page too.
-                // A single 210-row page can omit several hours of 5-minute draws.
                 tryFetchOfficialUrl(
                     "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" + dateStr + "&pageNum=2&pageSize=210",
                     results
                 )
-            }
-            if (dayOffset == 0) {
-                tryFetchOfficialUrl("https://api.taiwanlottery.com/TLCAPIWeB/Lottery/LatestBingoResult", results)
             }
             cal.add(Calendar.DAY_OF_MONTH, -1)
         }
