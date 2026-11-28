@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private var isUiEditingUnlocked: Boolean = false
     private var analysisJob: Job? = null
     private var optimizationJob: Job? = null
+    private var backfillJob: Job? = null
     private var activeTasksCount: Int = 0
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -231,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         analysisJob?.cancel()
         optimizationJob?.cancel()
+        backfillJob?.cancel()
     }
     private fun initListeners() {
         binding.btnToggleLock.setOnClickListener {
@@ -423,6 +425,33 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    /**
+     * Historical catch-up runs only after the latest-draw result is already visible.
+     * This keeps first paint/live refresh independent from multi-day history requests.
+     */
+    private fun startBackgroundBackfillIfNeeded() {
+        if (backfillJob?.isActive == true) return
+        backfillJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
+                if (dao.getDrawCount() >= BACKFILL_THRESHOLD) return@launch
+                val result = BingoDataFetcher().fetchAndVerify(fullBackfill = true)
+                if (result.status != BingoDataFetcher.Status.RED && result.draws.isNotEmpty()) {
+                    dao.insertDraws(result.draws)
+                    dao.pruneOldDraws(DB_RETENTION_CAP)
+                    withContext(Dispatchers.Main) {
+                        lastNetworkStatus = result.status
+                        lastSourceSummary = result.sourceSummary
+                        recomputeFromLocalCache()
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                android.util.Log.w("BingoBackfill", "Background history catch-up failed", e)
+            }
+        }
+    }
+
     private fun loadDataAndAnalyze() {
         analysisJob?.cancel()
         val weightSnapshot = currentWeights.copy()
@@ -477,6 +506,9 @@ class MainActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     decrementTask()
                     updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, networkStatus, syncErrorMsg, sourceSummary)
+                    if (totalStoredCount < BACKFILL_THRESHOLD) {
+                        startBackgroundBackfillIfNeeded()
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
