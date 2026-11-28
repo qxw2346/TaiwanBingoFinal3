@@ -432,13 +432,13 @@ class MainActivity : AppCompatActivity() {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
                 val fetcher = BingoDataFetcher()
-                val existingCount = dao.getDrawCount()
-                val needBackfill = existingCount < BACKFILL_THRESHOLD
+                // Keep the foreground refresh focused on the newest draw.
+                // Historical backfill must not delay the live-result path.
                 var networkStatus = BingoDataFetcher.Status.RED
                 var syncErrorMsg: String? = null
                 var sourceSummary = "資料來源：尚未取得"
                 try {
-                    val result = fetcher.fetchAndVerify(fullBackfill = needBackfill)
+                    val result = fetcher.fetchAndVerify(fullBackfill = false)
                     networkStatus = result.status
                     sourceSummary = result.sourceSummary
                     if (result.status != BingoDataFetcher.Status.RED && result.draws.isNotEmpty()) {
