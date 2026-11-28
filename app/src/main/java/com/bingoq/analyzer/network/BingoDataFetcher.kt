@@ -25,59 +25,82 @@ class BingoDataFetcher {
         val draws: List<BingoDraw>,
         val sourceSummary: String = ""
     )
+    // Short bounded network waits keep live refresh responsive on mobile networks.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(7, TimeUnit.SECONDS)
         .build()
     suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult = withContext(Dispatchers.IO) {
         coroutineScope {
+            // Only the two previously retained sources participate in live verification.
+            // Auzo is intentionally excluded because it was identified as unreliable.
             val daysToFetch = if (fullBackfill) 5 else 1
-            val defOfficial = async { fetchFromTaiwanLotteryApi(daysToFetch) }
-            val defAuzo = async { fetchFromAuzo(daysToFetch) }
-            val defTimetable = async { fetchFromTimetable() }
-            val listOfficial = defOfficial.await().sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-            val listAuzo = defAuzo.await().sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-            val listTimetable = defTimetable.await().sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-            // Auzo daily pages are multiple date slices from ONE provider, not independent sources.
+            val officialDeferred = async(Dispatchers.IO) { fetchFromTaiwanLotteryApi(daysToFetch) }
+            val timetableDeferred = async(Dispatchers.IO) { fetchFromTimetable() }
+
+            val listOfficial = officialDeferred.await()
+                .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+            val listTimetable = timetableDeferred.await()
+                .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+
             val sources = listOf(
                 "台彩官方 API" to listOfficial,
-                "Auzo 歷史頁面" to listAuzo,
                 "賓果歷史查詢" to listTimetable
             )
-            val primary = sources.firstOrNull { it.second.isNotEmpty() }?.second.orEmpty()
+            val primary = listOfficial.ifEmpty { listTimetable }
             if (primary.isEmpty()) {
-                return@coroutineScope FetchResult(Status.RED, emptyList(), "三個保留來源均未取得有效資料")
+                return@coroutineScope FetchResult(
+                    Status.RED,
+                    emptyList(),
+                    "台彩官方 API 與賓果歷史查詢均未取得有效資料"
+                )
             }
+
             val recentDraws = primary.take(5)
             var latestVerified = false
             for (target in recentDraws) {
                 val samePeriod = sources.mapNotNull { (name, rows) ->
                     rows.firstOrNull { it.drawNo == target.drawNo }?.let { name to it }
                 }
-                val matchingSources = samePeriod.filter { it.second.numbers.toSet() == target.numbers.toSet() }
+                val matchingSources = samePeriod.filter {
+                    it.second.numbers.toSet() == target.numbers.toSet()
+                }
                 val distinctResults = samePeriod.map { it.second.numbers.toSet() }.distinct()
                 if (distinctResults.size > 1 && samePeriod.size >= 2) {
                     val conflict = samePeriod.joinToString("；") { pair ->
                         pair.first + "=" + pair.second.numbers.sorted().joinToString(",")
                     }
-                    return@coroutineScope FetchResult(Status.RED, emptyList(), "期號 " + target.drawNo + " 來源衝突：" + conflict)
+                    return@coroutineScope FetchResult(
+                        Status.RED,
+                        emptyList(),
+                        "期號 " + target.drawNo + " 來源衝突：" + conflict
+                    )
                 }
-                if (target.drawNo == recentDraws.first().drawNo) latestVerified = matchingSources.size >= 2
+                if (target.drawNo == recentDraws.first().drawNo) {
+                    latestVerified = matchingSources.size >= 2
+                }
             }
+
             val merged = sources.flatMap { it.second }
                 .distinctBy { it.drawNo }
                 .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
                 .take(1000)
             val newest = recentDraws.first()
             val sourceSummary = sources.joinToString("\n") { pair ->
-                val name = pair.first
                 val rows = pair.second
                 val row = rows.firstOrNull { it.drawNo == newest.drawNo }
-                val mark = if (row == null) "未取得" else if (row.numbers.toSet() == newest.numbers.toSet()) "一致" else "不一致"
-                name + "：" + mark + "（" + rows.size + " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") + "）"
+                val mark = if (row == null) "未取得"
+                    else if (row.numbers.toSet() == newest.numbers.toSet()) "一致"
+                    else "不一致"
+                pair.first + "：" + mark + "（" + rows.size +
+                    " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") + "）"
             }
-            val status = if (latestVerified) Status.GREEN else Status.YELLOW
-            FetchResult(status, merged, sourceSummary)
+            FetchResult(
+                if (latestVerified) Status.GREEN else Status.YELLOW,
+                merged,
+                sourceSummary
+            )
         }
     }
     private fun fetchFromTaiwanLotteryApi(days: Int): List<BingoDraw> {
@@ -192,7 +215,7 @@ class BingoDataFetcher {
         return try {
             val doc = Jsoup.connect(url)
                 .userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                .timeout(12000)
+                .timeout(4500)
                 .get()
             val pageText = doc.body().text()
             val marker = Regex("(?:期別\\s*[:：]?\\s*|No\\.\\s*)(\\d{9})")
