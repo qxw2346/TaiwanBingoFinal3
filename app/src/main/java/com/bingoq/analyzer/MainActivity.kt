@@ -497,6 +497,9 @@ class MainActivity : AppCompatActivity() {
                         binding.tvTop5.text = "🔥 Top 5 核心: 等待同步真實開獎..."
                         binding.tvTop10.text = "⚡ Top 10 黃金: 等待同步真實開獎..."
                         binding.tvTop20.text = "📋 Top 20 對標: 等待同步真實開獎..."
+                        // If the fast latest endpoint is unavailable on first launch,
+                        // still attempt historical recovery without blocking the UI.
+                        startBackgroundBackfillIfNeeded()
                         Toast.makeText(this@MainActivity, syncErrorMsg ?: "請確認手機網路已開啟", Toast.LENGTH_LONG).show()
                     }
                     return@launch
