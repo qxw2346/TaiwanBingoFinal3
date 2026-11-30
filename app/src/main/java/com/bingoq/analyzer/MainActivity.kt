@@ -399,10 +399,8 @@ class MainActivity : AppCompatActivity() {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
                 val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
                 val totalStoredCount = dao.getDrawCount()
-                // Only settle a saved prediction when this sync returned non-RED source status.
-                if (lastNetworkStatus != BingoDataFetcher.Status.RED) {
-                    PredictionAuditStore(applicationContext).settleAvailable(analysisDraws)
-                }
+                // Cached history is not fresh cross-source evidence; settlement is allowed
+                // only in the successful network-sync path below.
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         decrementTask()
@@ -436,7 +434,7 @@ class MainActivity : AppCompatActivity() {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
                 if (dao.getDrawCount() >= BACKFILL_THRESHOLD) return@launch
                 val result = BingoDataFetcher().fetchAndVerify(fullBackfill = true)
-                if (result.status != BingoDataFetcher.Status.RED && result.draws.isNotEmpty()) {
+                if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
                     dao.insertDraws(result.draws)
                     dao.pruneOldDraws(DB_RETENTION_CAP)
                     withContext(Dispatchers.Main) {
@@ -444,6 +442,8 @@ class MainActivity : AppCompatActivity() {
                         lastSourceSummary = result.sourceSummary
                         recomputeFromLocalCache()
                     }
+                } else if (result.status == BingoDataFetcher.Status.YELLOW) {
+                    android.util.Log.w("BingoBackfill", "Skipped unverified history write; waiting for both trusted sources")
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -470,10 +470,12 @@ class MainActivity : AppCompatActivity() {
                     val result = fetcher.fetchAndVerify(fullBackfill = false)
                     networkStatus = result.status
                     sourceSummary = result.sourceSummary
-                    if (result.status != BingoDataFetcher.Status.RED && result.draws.isNotEmpty()) {
+                    if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
                         dao.insertDraws(result.draws)
                         dao.pruneOldDraws(DB_RETENTION_CAP)
-                    } else if (result.status == BingoDataFetcher.Status.RED) {
+                    } else if (result.status == BingoDataFetcher.Status.YELLOW) {
+                        syncErrorMsg = "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
+                    } else {
                         syncErrorMsg = "無法連線或資料來源衝突 (RED 燈號，已拒絕寫入)"
                     }
                 } catch (e: Exception) {
@@ -537,12 +539,14 @@ class MainActivity : AppCompatActivity() {
         val cutoff = recommendation.lastDrawNo
         val target = cutoff.toLongOrNull()?.plus(1L)?.toString()
         binding.tvPredictionPeriod.text = if (target != null) {
-            "預測目標期：" + target + " 期｜參考截止：" + cutoff + " 期"
+            val prefix = if (networkStatus == BingoDataFetcher.Status.GREEN) "預測目標期：" else "暫估目標期："
+            prefix + target + " 期｜參考截止：" + cutoff + " 期" +
+                if (networkStatus == BingoDataFetcher.Status.GREEN) "" else "（資料未雙源核實，不列入正式稽核）"
         } else {
             "預測目標期：無法由最新期號推算"
         }
         binding.tvSourceSummary.text = sourceSummary
-        if (networkStatus != BingoDataFetcher.Status.RED) {
+        if (networkStatus == BingoDataFetcher.Status.GREEN) {
             if (target != null) {
                 PredictionAuditStore(applicationContext).recordPrediction(
                     targetPeriod = target,
@@ -596,7 +600,7 @@ class MainActivity : AppCompatActivity() {
         val hitDesc = if (recommendation.lastDrawHitsTop20.isNotEmpty()) {
             recommendation.lastDrawHitsTop20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) }
         } else "無"
-        binding.tvLastHitDetail.text = "第 " + recommendation.lastDrawNo + " 期命中 Top20: " + recommendation.lastDrawHitsTop20.size + " 顆 [" + hitDesc + "]"
+        binding.tvLastHitDetail.text = "上一期歷史前向回測（非本期預測）｜第 " + recommendation.lastDrawNo + " 期 Top20: " + recommendation.lastDrawHitsTop20.size + " 顆 [" + hitDesc + "]"
         binding.tvTop5.text = "🔥 Top 5 核心: " + recommendation.top5.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop10.text = "⚡ Top 10 黃金: " + recommendation.top10.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop20.text = "📋 Top 20 對標: " + recommendation.top20.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
