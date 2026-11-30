@@ -127,6 +127,9 @@ class BingoDataFetcher {
                 }
             }
 
+            // Bingo draws run every five minutes from 07:05 to 23:55
+            // (203 draws/day); pageSize=210 covers the complete local day.
+            // Avoid requesting page 2 unless the larger page request failed.
             var daySuccess = tryFetchOfficialUrl(
                 "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" +
                     dateStr + "&pageNum=1&pageSize=210",
