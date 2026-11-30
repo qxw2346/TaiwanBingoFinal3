@@ -142,12 +142,6 @@ class BingoDataFetcher {
                     if (!pageOk) break
                     daySuccess = true
                 }
-            } else if (days > 1) {
-                tryFetchOfficialUrl(
-                    "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" +
-                        dateStr + "&pageNum=2&pageSize=210",
-                    results
-                )
             }
             cal.add(Calendar.DAY_OF_MONTH, -1)
         }
