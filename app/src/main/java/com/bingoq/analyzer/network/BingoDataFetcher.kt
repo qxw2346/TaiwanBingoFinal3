@@ -88,7 +88,7 @@ class BingoDataFetcher {
                 // Official history is authoritative for storage. The history-query
                 // source is used for cross-checking, never to fill missing official rows.
                 val storageRows = if (listOfficial.isNotEmpty()) listOfficial else listHistory
-                val sourceSummary = sources.joinToString("\\n") { pair ->
+                val sourceSummary = sources.joinToString("\n") { pair ->
                     val rows = pair.second
                     val row = rows.firstOrNull { it.drawNo == newest.drawNo }
                     val mark = if (row == null) "未取得"
