@@ -19,6 +19,7 @@ import com.bingoq.analyzer.algorithm.RecommendationEngine
 import com.bingoq.analyzer.data.BingoDatabase
 import com.bingoq.analyzer.data.WeightManager
 import com.bingoq.analyzer.databinding.ActivityMainBinding
+import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.HitRateRecommendation
 import com.bingoq.analyzer.model.OptimizationResult
 import com.bingoq.analyzer.model.WeightConfig
@@ -70,6 +71,24 @@ class MainActivity : AppCompatActivity() {
             android.util.Log.e("BingoStartup", "MainActivity startup failed", error)
             showStartupDiagnostic(error)
         }
+    }
+
+    /**
+     * Keep legacy or malformed rows out of the scorer without deleting user data.
+     * Room storage remains untouched; only valid 20-of-80 draws enter analysis.
+     */
+    private fun sanitizeHistoryForAnalysis(draws: List<BingoDraw>): List<BingoDraw> {
+        val seenPeriods = HashSet<String>()
+        return draws.asSequence()
+            .filter { draw ->
+                draw.drawNo.toLongOrNull() != null &&
+                    draw.numbers.size == 20 &&
+                    draw.numbers.all { it in 1..80 } &&
+                    draw.numbers.toSet().size == 20 &&
+                    seenPeriods.add(draw.drawNo)
+            }
+            .sortedByDescending { it.drawNo.toLong() }
+            .toList()
     }
 
     private fun showStartupDiagnostic(error: Throwable) {
@@ -291,7 +310,7 @@ class MainActivity : AppCompatActivity() {
             optimizationJob = lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                    val history = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                    val history = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
                     val optResult = weightManager.optimizeFromHistory(history, baseConfigSnapshot)
                     withContext(Dispatchers.Main) {
                         decrementTask()
@@ -404,7 +423,7 @@ class MainActivity : AppCompatActivity() {
         analysisJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
                 val totalStoredCount = dao.getDrawCount()
                 // Cached history is not fresh cross-source evidence; settlement is allowed
                 // only in the successful network-sync path below.
@@ -502,7 +521,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastNetworkStatus = networkStatus
                 lastSourceSummary = sourceSummary
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
                 val totalStoredCount = dao.getDrawCount()
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
