@@ -25,7 +25,8 @@ class BingoDataFetcher {
     data class FetchResult(
         val status: Status,
         val draws: List<BingoDraw>,
-        val sourceSummary: String = ""
+        val sourceSummary: String = "",
+        val verifiedDrawNos: Set<String> = emptySet()
     )
 
     // Bounded network waits prevent one slow provider from holding the live refresh indefinitely.
@@ -38,36 +39,34 @@ class BingoDataFetcher {
     suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult =
         withContext(Dispatchers.IO) {
             coroutineScope {
-                val daysToFetch = if (fullBackfill) 5 else 1
+                val daysToFetch = if (fullBackfill) 5 else 2
 
-                // Only the two previously validated sources are active.
-                // Run them concurrently; no unverified mirror may enter local history.
+                // Only the two validated sources are active; fetch concurrently.
                 val officialDeferred = async(Dispatchers.IO) {
                     fetchFromTaiwanLotteryApi(daysToFetch)
                 }
-                val timetableDeferred = async(Dispatchers.IO) { fetchFromTimetable() }
+                val historyDeferred = async(Dispatchers.IO) { fetchFromTimetable() }
 
                 val listOfficial = officialDeferred.await()
                     .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-                val listTimetable = timetableDeferred.await()
+                val listHistory = historyDeferred.await()
                     .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
 
                 val sources = listOf(
                     "台彩官方 API" to listOfficial,
-                    "賓果歷史查詢" to listTimetable
+                    "賓果歷史查詢" to listHistory
                 )
-                val primary = listOfficial.ifEmpty { listTimetable }
+                val primary = listOfficial.ifEmpty { listHistory }
                 if (primary.isEmpty()) {
                     return@coroutineScope FetchResult(
-                        Status.RED,
-                        emptyList(),
+                        Status.RED, emptyList(),
                         "台彩官方 API 與賓果歷史查詢均未取得有效資料"
                     )
                 }
 
-                val recentDraws = primary.take(5)
-                var latestVerified = false
-                for (target in recentDraws) {
+                // Verify overlapping recent periods. Any same-period number conflict
+                // blocks writes; only matching periods are eligible for audit settlement.
+                val verifiedDrawNos = primary.take(10).mapNotNull { target ->
                     val samePeriod = sources.mapNotNull { (name, rows) ->
                         rows.firstOrNull { it.drawNo == target.drawNo }?.let { name to it }
                     }
@@ -77,23 +76,19 @@ class BingoDataFetcher {
                             pair.first + "=" + pair.second.numbers.sorted().joinToString(",")
                         }
                         return@coroutineScope FetchResult(
-                            Status.RED,
-                            emptyList(),
-                            "期號 " + target.drawNo + " 正式來源衝突：" + conflict
+                            Status.RED, emptyList(),
+                            "期號 " + target.drawNo + " 來源衝突：" + conflict
                         )
                     }
-                    if (target.drawNo == recentDraws.first().drawNo) {
-                        latestVerified = samePeriod.size == 2 && distinctResults.size == 1
-                    }
-                }
+                    target.drawNo.takeIf { samePeriod.size == 2 && distinctResults.size == 1 }
+                }.toSet()
 
-                val merged = sources.flatMap { it.second }
-                    .distinctBy { it.drawNo }
-                    .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-                    .take(1000)
-
-                val newest = recentDraws.first()
-                val sourceSummary = sources.joinToString("\n") { pair ->
+                val newest = primary.first()
+                val latestVerified = newest.drawNo in verifiedDrawNos
+                // Official history is authoritative for storage. The history-query
+                // source is used for cross-checking, never to fill missing official rows.
+                val storageRows = if (listOfficial.isNotEmpty()) listOfficial else listHistory
+                val sourceSummary = sources.joinToString("\\n") { pair ->
                     val rows = pair.second
                     val row = rows.firstOrNull { it.drawNo == newest.drawNo }
                     val mark = if (row == null) "未取得"
@@ -105,8 +100,9 @@ class BingoDataFetcher {
 
                 FetchResult(
                     if (latestVerified) Status.GREEN else Status.YELLOW,
-                    merged,
-                    sourceSummary
+                    storageRows.take(1000),
+                    sourceSummary,
+                    verifiedDrawNos
                 )
             }
         }
