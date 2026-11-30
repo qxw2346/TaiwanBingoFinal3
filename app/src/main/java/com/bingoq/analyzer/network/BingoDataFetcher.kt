@@ -16,70 +16,97 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+
 class BingoDataFetcher {
     enum class Status {
         GREEN, YELLOW, RED
     }
+
     data class FetchResult(
         val status: Status,
         val draws: List<BingoDraw>,
-        val sourceSummary: String = ""
+        val sourceSummary: String = "",
+        val verifiedDrawNos: Set<String> = emptySet()
     )
+
+    // Bounded network waits prevent one slow provider from holding the live refresh indefinitely.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .build()
-    suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult = withContext(Dispatchers.IO) {
-        coroutineScope {
-            val daysToFetch = if (fullBackfill) 5 else 1
-            val defOfficial = async { fetchFromTaiwanLotteryApi(daysToFetch) }
-            val defAuzo = async { fetchFromAuzo(daysToFetch) }
-            val defTimetable = async { fetchFromTimetable() }
-            val listOfficial = defOfficial.await().sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-            val listAuzo = defAuzo.await().sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-            val listTimetable = defTimetable.await().sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-            // Auzo daily pages are multiple date slices from ONE provider, not independent sources.
-            val sources = listOf(
-                "台彩官方 API" to listOfficial,
-                "Auzo 歷史頁面" to listAuzo,
-                "賓果歷史查詢" to listTimetable
-            )
-            val primary = sources.firstOrNull { it.second.isNotEmpty() }?.second.orEmpty()
-            if (primary.isEmpty()) {
-                return@coroutineScope FetchResult(Status.RED, emptyList(), "三個保留來源均未取得有效資料")
-            }
-            val recentDraws = primary.take(5)
-            var latestVerified = false
-            for (target in recentDraws) {
-                val samePeriod = sources.mapNotNull { (name, rows) ->
-                    rows.firstOrNull { it.drawNo == target.drawNo }?.let { name to it }
+
+    suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult =
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                val daysToFetch = if (fullBackfill) 5 else 2
+
+                // Only the two validated sources are active; fetch concurrently.
+                val officialDeferred = async(Dispatchers.IO) {
+                    fetchFromTaiwanLotteryApi(daysToFetch)
                 }
-                val matchingSources = samePeriod.filter { it.second.numbers.toSet() == target.numbers.toSet() }
-                val distinctResults = samePeriod.map { it.second.numbers.toSet() }.distinct()
-                if (distinctResults.size > 1 && samePeriod.size >= 2) {
-                    val conflict = samePeriod.joinToString("；") { pair ->
-                        pair.first + "=" + pair.second.numbers.sorted().joinToString(",")
+                val historyDeferred = async(Dispatchers.IO) { fetchFromTimetable() }
+
+                val listOfficial = officialDeferred.await()
+                    .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                val listHistory = historyDeferred.await()
+                    .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+
+                val sources = listOf(
+                    "台彩官方 API" to listOfficial,
+                    "賓果歷史查詢" to listHistory
+                )
+                val primary = listOfficial.ifEmpty { listHistory }
+                if (primary.isEmpty()) {
+                    return@coroutineScope FetchResult(
+                        Status.RED, emptyList(),
+                        "台彩官方 API 與賓果歷史查詢均未取得有效資料"
+                    )
+                }
+
+                // Verify overlapping recent periods. Any same-period number conflict
+                // blocks writes; only matching periods are eligible for audit settlement.
+                val verifiedDrawNos = primary.take(10).mapNotNull { target ->
+                    val samePeriod = sources.mapNotNull { (name, rows) ->
+                        rows.firstOrNull { it.drawNo == target.drawNo }?.let { name to it }
                     }
-                    return@coroutineScope FetchResult(Status.RED, emptyList(), "期號 " + target.drawNo + " 來源衝突：" + conflict)
+                    val distinctResults = samePeriod.map { it.second.numbers.toSet() }.distinct()
+                    if (samePeriod.size >= 2 && distinctResults.size > 1) {
+                        val conflict = samePeriod.joinToString("；") { pair ->
+                            pair.first + "=" + pair.second.numbers.sorted().joinToString(",")
+                        }
+                        return@coroutineScope FetchResult(
+                            Status.RED, emptyList(),
+                            "期號 " + target.drawNo + " 來源衝突：" + conflict
+                        )
+                    }
+                    target.drawNo.takeIf { samePeriod.size == 2 && distinctResults.size == 1 }
+                }.toSet()
+
+                val newest = primary.first()
+                val latestVerified = newest.drawNo in verifiedDrawNos
+                // Official history is authoritative for storage. The history-query
+                // source is used for cross-checking, never to fill missing official rows.
+                val storageRows = if (listOfficial.isNotEmpty()) listOfficial else listHistory
+                val sourceSummary = sources.joinToString("\n") { pair ->
+                    val rows = pair.second
+                    val row = rows.firstOrNull { it.drawNo == newest.drawNo }
+                    val mark = if (row == null) "未取得"
+                    else if (row.numbers.toSet() == newest.numbers.toSet()) "一致"
+                    else "不一致"
+                    pair.first + "：" + mark + "（" + rows.size +
+                        " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") + "）"
                 }
-                if (target.drawNo == recentDraws.first().drawNo) latestVerified = matchingSources.size >= 2
+
+                FetchResult(
+                    if (latestVerified) Status.GREEN else Status.YELLOW,
+                    storageRows.take(1000),
+                    sourceSummary,
+                    verifiedDrawNos
+                )
             }
-            val merged = sources.flatMap { it.second }
-                .distinctBy { it.drawNo }
-                .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-                .take(1000)
-            val newest = recentDraws.first()
-            val sourceSummary = sources.joinToString("\n") { pair ->
-                val name = pair.first
-                val rows = pair.second
-                val row = rows.firstOrNull { it.drawNo == newest.drawNo }
-                val mark = if (row == null) "未取得" else if (row.numbers.toSet() == newest.numbers.toSet()) "一致" else "不一致"
-                name + "：" + mark + "（" + rows.size + " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") + "）"
-            }
-            val status = if (latestVerified) Status.GREEN else Status.YELLOW
-            FetchResult(status, merged, sourceSummary)
         }
-    }
+
     private fun fetchFromTaiwanLotteryApi(days: Int): List<BingoDraw> {
         val results = mutableListOf<BingoDraw>()
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
@@ -88,34 +115,45 @@ class BingoDataFetcher {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Taipei"))
         for (dayOffset in 0 until days) {
             val dateStr = sdf.format(cal.time)
+            if (dayOffset == 0) {
+                // Fast path: the dedicated latest-result endpoint is sufficient for
+                // foreground refresh. Full history catch-up still reads date pages.
+                val latestSuccess = tryFetchOfficialUrl(
+                    "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/LatestBingoResult",
+                    results
+                )
+                if (days == 1 && latestSuccess) {
+                    return results.distinctBy { it.drawNo }
+                }
+            }
+
             var daySuccess = tryFetchOfficialUrl(
-                "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" + dateStr + "&pageNum=1&pageSize=210",
+                "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" +
+                    dateStr + "&pageNum=1&pageSize=210",
                 results
             )
             if (!daySuccess) {
                 for (page in 1..4) {
                     val pageOk = tryFetchOfficialUrl(
-                        "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" + dateStr + "&pageNum=" + page + "&pageSize=50",
+                        "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" +
+                            dateStr + "&pageNum=" + page + "&pageSize=50",
                         results
                     )
                     if (!pageOk) break
                     daySuccess = true
                 }
             } else if (days > 1) {
-                // During historical backfill, retrieve the next official API page too.
-                // A single 210-row page can omit several hours of 5-minute draws.
                 tryFetchOfficialUrl(
-                    "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" + dateStr + "&pageNum=2&pageSize=210",
+                    "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/BingoResult?openDate=" +
+                        dateStr + "&pageNum=2&pageSize=210",
                     results
                 )
-            }
-            if (dayOffset == 0) {
-                tryFetchOfficialUrl("https://api.taiwanlottery.com/TLCAPIWeB/Lottery/LatestBingoResult", results)
             }
             cal.add(Calendar.DAY_OF_MONTH, -1)
         }
         return results.distinctBy { it.drawNo }
     }
+
     private fun tryFetchOfficialUrl(url: String, out: MutableList<BingoDraw>): Boolean {
         return try {
             val req = Request.Builder()
@@ -132,10 +170,10 @@ class BingoDataFetcher {
                 if (contentObj != null) {
                     val keys = contentObj.keys()
                     while (keys.hasNext()) {
-                        val k = keys.next()
-                        val arr = contentObj.optJSONArray(k)
+                        val key = keys.next()
+                        val arr = contentObj.optJSONArray(key)
                         if (arr != null) parseBingoJsonArray(arr, out)
-                        val subObj = contentObj.optJSONObject(k)
+                        val subObj = contentObj.optJSONObject(key)
                         if (subObj != null) parseBingoJsonObject(subObj)?.let { out.add(it) }
                     }
                 } else {
@@ -149,28 +187,32 @@ class BingoDataFetcher {
             false
         }
     }
+
     private fun parseBingoJsonArray(arr: JSONArray, out: MutableList<BingoDraw>) {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             parseBingoJsonObject(obj)?.let { out.add(it) }
         }
     }
+
     private fun parseBingoJsonObject(obj: JSONObject): BingoDraw? {
         val drawNo = obj.optString("drawTerm", "").trim()
         if (drawNo.isEmpty() || drawNo == "null") return null
         val dDate = obj.optString("dDate", "").trim().let { if (it == "null") "" else it }
         val openDate = obj.optString("openDate", "").trim().let { if (it == "null") "" else it }
         val time = dDate.ifBlank { openDate }
-        val nums = extractNumbers(obj, "bigShowOrder").ifEmpty { extractNumbers(obj, "openShowOrder") }
+        val nums = extractNumbers(obj, "bigShowOrder")
+            .ifEmpty { extractNumbers(obj, "openShowOrder") }
         return if (nums.size == 20) BingoDraw(drawNo, time, nums) else null
     }
+
     private fun extractNumbers(obj: JSONObject, key: String): List<Int> {
         val arr = obj.optJSONArray(key)
         if (arr != null) {
             val list = mutableListOf<Int>()
             for (i in 0 until arr.length()) {
-                val v = arr.optString(i).trim().toIntOrNull() ?: arr.optInt(i, -1)
-                if (v in 1..80) list.add(v)
+                val value = arr.optString(i).trim().toIntOrNull() ?: arr.optInt(i, -1)
+                if (value in 1..80) list.add(value)
             }
             val unique = list.distinct()
             if (unique.size == 20) return unique
@@ -185,14 +227,15 @@ class BingoDataFetcher {
         }
         return emptyList()
     }
-    private fun fetchFromTimetable(): List<BingoDraw> =
-        fetchHtmlDraws("https://lottery.timetable.tw/bin-guo-bin-guo", "Timetable")
 
-    private fun fetchHtmlDraws(url: String, source: String): List<BingoDraw> {
+    private fun fetchFromTimetable(): List<BingoDraw> =
+        fetchHtmlDraws("https://lottery.timetable.tw/bin-guo-bin-guo")
+
+    private fun fetchHtmlDraws(url: String): List<BingoDraw> {
         return try {
             val doc = Jsoup.connect(url)
                 .userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                .timeout(12000)
+                .timeout(4500)
                 .get()
             val pageText = doc.body().text()
             val marker = Regex("(?:期別\\s*[:：]?\\s*|No\\.\\s*)(\\d{9})")
@@ -210,7 +253,9 @@ class BingoDataFetcher {
                     .distinct()
                     .take(20)
                     .toList()
-                if (numbers.size == 20) results.add(BingoDraw(match.groupValues[1], "", numbers))
+                if (numbers.size == 20) {
+                    results.add(BingoDraw(match.groupValues[1], "", numbers))
+                }
             }
             results.distinctBy { it.drawNo }
         } catch (e: Exception) {
@@ -220,9 +265,8 @@ class BingoDataFetcher {
     }
 
     /**
-     * Fetch Auzo's date-addressed historical pages, e.g.
-     * https://lotto.auzonet.com/bingobingo/list_20261121.html
-     * The pages are date slices from the same provider and must count as ONE source.
+     * Retained for historical recovery experiments; Auzo is not an active source
+     * because its previous parsing/reliability checks were not satisfactory.
      */
     private fun fetchFromAuzo(days: Int): List<BingoDraw> {
         val results = mutableListOf<BingoDraw>()
@@ -262,9 +306,7 @@ class BingoDataFetcher {
                 .distinct()
                 .take(20)
                 .toList()
-            if (numbers.size == 20) {
-                out.add(BingoDraw(drawNo, "", numbers))
-            }
+            if (numbers.size == 20) out.add(BingoDraw(drawNo, "", numbers))
         }
     }
 }

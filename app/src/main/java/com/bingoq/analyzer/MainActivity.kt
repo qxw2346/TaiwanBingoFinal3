@@ -19,6 +19,7 @@ import com.bingoq.analyzer.algorithm.RecommendationEngine
 import com.bingoq.analyzer.data.BingoDatabase
 import com.bingoq.analyzer.data.WeightManager
 import com.bingoq.analyzer.databinding.ActivityMainBinding
+import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.HitRateRecommendation
 import com.bingoq.analyzer.model.OptimizationResult
 import com.bingoq.analyzer.model.WeightConfig
@@ -50,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var isUiEditingUnlocked: Boolean = false
     private var analysisJob: Job? = null
     private var optimizationJob: Job? = null
+    private var backfillJob: Job? = null
     private var activeTasksCount: Int = 0
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +71,24 @@ class MainActivity : AppCompatActivity() {
             android.util.Log.e("BingoStartup", "MainActivity startup failed", error)
             showStartupDiagnostic(error)
         }
+    }
+
+    /**
+     * Keep legacy or malformed rows out of the scorer without deleting user data.
+     * Room storage remains untouched; only valid 20-of-80 draws enter analysis.
+     */
+    private fun sanitizeHistoryForAnalysis(draws: List<BingoDraw>): List<BingoDraw> {
+        val seenPeriods = HashSet<String>()
+        return draws.asSequence()
+            .filter { draw ->
+                draw.drawNo.toLongOrNull() != null &&
+                    draw.numbers.size == 20 &&
+                    draw.numbers.all { it in 1..80 } &&
+                    draw.numbers.toSet().size == 20 &&
+                    seenPeriods.add(draw.drawNo)
+            }
+            .sortedByDescending { it.drawNo.toLong() }
+            .toList()
     }
 
     private fun showStartupDiagnostic(error: Throwable) {
@@ -231,6 +251,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         analysisJob?.cancel()
         optimizationJob?.cancel()
+        backfillJob?.cancel()
     }
     private fun initListeners() {
         binding.btnToggleLock.setOnClickListener {
@@ -289,7 +310,7 @@ class MainActivity : AppCompatActivity() {
             optimizationJob = lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                    val history = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                    val history = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
                     val optResult = weightManager.optimizeFromHistory(history, baseConfigSnapshot)
                     withContext(Dispatchers.Main) {
                         decrementTask()
@@ -338,7 +359,11 @@ class MainActivity : AppCompatActivity() {
                     appendLine("⚡ Top 10 黃金: " + rec.top10.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("📋 Top 20 對標: " + rec.top20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("近30期歷史回溯平均（非未來保證）: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top20Avg) + "/5.00]")
-                    append("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
+                    appendLine("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
+                    rec.auditTop20?.let { audit ->
+                        append("Top20 區塊 Bootstrap 95% CI: [" + String.format(Locale.TAIWAN, "%.3f", audit.meanCiLow) +
+                            ", " + String.format(Locale.TAIWAN, "%.3f", audit.meanCiHigh) + "]")
+                    }
                 }
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("BingoTopNumbers", text))
@@ -388,19 +413,20 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("保留目前權重", null)
             .show()
     }
-    private fun recomputeFromLocalCache() {
+    private fun recomputeFromLocalCache(
+        freshStatus: BingoDataFetcher.Status? = null,
+        freshSummary: String? = null
+    ) {
         analysisJob?.cancel()
         val weightSnapshot = currentWeights.copy()
         incrementTask()
         analysisJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
                 val totalStoredCount = dao.getDrawCount()
-                // Only settle a saved prediction when this sync returned non-RED source status.
-                if (lastNetworkStatus != BingoDataFetcher.Status.RED) {
-                    PredictionAuditStore(applicationContext).settleAvailable(analysisDraws)
-                }
+                // Cached history is not fresh cross-source evidence; settlement is allowed
+                // only in the successful network-sync path below.
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         decrementTask()
@@ -412,7 +438,10 @@ class MainActivity : AppCompatActivity() {
                 val recommendation = RecommendationEngine.generate(scores, analysisDraws, weightSnapshot)
                 withContext(Dispatchers.Main) {
                     decrementTask()
-                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, lastNetworkStatus, null, lastSourceSummary)
+                    val displayStatus = freshStatus ?: BingoDataFetcher.Status.RED
+                    val displaySummary = freshSummary
+                        ?: "本機快取：本次未重新核實；上次來源狀態如下：\n" + lastSourceSummary
+                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, displayStatus, null, displaySummary)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -423,6 +452,38 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    /**
+     * Historical catch-up runs only after the latest-draw result is already visible.
+     * This keeps first paint/live refresh independent from multi-day history requests.
+     */
+    private fun startBackgroundBackfillIfNeeded() {
+        if (backfillJob?.isActive == true) return
+        backfillJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
+                if (dao.getDrawCount() >= BACKFILL_THRESHOLD) return@launch
+                val result = BingoDataFetcher().fetchAndVerify(fullBackfill = true)
+                if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
+                    dao.insertDraws(result.draws)
+                    dao.pruneOldDraws(DB_RETENTION_CAP)
+                    val verifiedForSettlement = result.draws.filter { it.drawNo in result.verifiedDrawNos }
+                    val settledCount = PredictionAuditStore(applicationContext).settleAvailable(verifiedForSettlement)
+                    if (settledCount > 0) android.util.Log.i("BingoAudit", "Backfill settled $settledCount verified prediction(s)")
+                    withContext(Dispatchers.Main) {
+                        lastNetworkStatus = result.status
+                        lastSourceSummary = result.sourceSummary
+                        recomputeFromLocalCache(result.status, result.sourceSummary)
+                    }
+                } else if (result.status == BingoDataFetcher.Status.YELLOW) {
+                    android.util.Log.w("BingoBackfill", "Skipped unverified history write; waiting for both trusted sources")
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                android.util.Log.w("BingoBackfill", "Background history catch-up failed", e)
+            }
+        }
+    }
+
     private fun loadDataAndAnalyze() {
         analysisJob?.cancel()
         val weightSnapshot = currentWeights.copy()
@@ -432,19 +493,24 @@ class MainActivity : AppCompatActivity() {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
                 val fetcher = BingoDataFetcher()
-                val existingCount = dao.getDrawCount()
-                val needBackfill = existingCount < BACKFILL_THRESHOLD
+                // Keep the foreground refresh focused on the newest draw.
+                // Historical backfill must not delay the live-result path.
                 var networkStatus = BingoDataFetcher.Status.RED
                 var syncErrorMsg: String? = null
                 var sourceSummary = "資料來源：尚未取得"
                 try {
-                    val result = fetcher.fetchAndVerify(fullBackfill = needBackfill)
+                    val result = fetcher.fetchAndVerify(fullBackfill = false)
                     networkStatus = result.status
                     sourceSummary = result.sourceSummary
-                    if (result.status != BingoDataFetcher.Status.RED && result.draws.isNotEmpty()) {
+                    if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
                         dao.insertDraws(result.draws)
                         dao.pruneOldDraws(DB_RETENTION_CAP)
-                    } else if (result.status == BingoDataFetcher.Status.RED) {
+                        val verifiedForSettlement = result.draws.filter { it.drawNo in result.verifiedDrawNos }
+                        val settledCount = PredictionAuditStore(applicationContext).settleAvailable(verifiedForSettlement)
+                        if (settledCount > 0) android.util.Log.i("BingoAudit", "Sync settled $settledCount verified prediction(s)")
+                    } else if (result.status == BingoDataFetcher.Status.YELLOW) {
+                        syncErrorMsg = "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
+                    } else {
                         syncErrorMsg = "無法連線或資料來源衝突 (RED 燈號，已拒絕寫入)"
                     }
                 } catch (e: Exception) {
@@ -455,7 +521,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastNetworkStatus = networkStatus
                 lastSourceSummary = sourceSummary
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
                 val totalStoredCount = dao.getDrawCount()
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
@@ -468,6 +534,9 @@ class MainActivity : AppCompatActivity() {
                         binding.tvTop5.text = "🔥 Top 5 核心: 等待同步真實開獎..."
                         binding.tvTop10.text = "⚡ Top 10 黃金: 等待同步真實開獎..."
                         binding.tvTop20.text = "📋 Top 20 對標: 等待同步真實開獎..."
+                        // If the fast latest endpoint is unavailable on first launch,
+                        // still attempt historical recovery without blocking the UI.
+                        startBackgroundBackfillIfNeeded()
                         Toast.makeText(this@MainActivity, syncErrorMsg ?: "請確認手機網路已開啟", Toast.LENGTH_LONG).show()
                     }
                     return@launch
@@ -476,7 +545,10 @@ class MainActivity : AppCompatActivity() {
                 val recommendation = RecommendationEngine.generate(scores, analysisDraws, weightSnapshot)
                 withContext(Dispatchers.Main) {
                     decrementTask()
-                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, networkStatus, syncErrorMsg, sourceSummary)
+                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, networkStatus, syncErrorMsg, sourceSummary, allowAuditRecord = networkStatus == BingoDataFetcher.Status.GREEN)
+                    if (totalStoredCount < BACKFILL_THRESHOLD) {
+                        startBackgroundBackfillIfNeeded()
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -494,7 +566,8 @@ class MainActivity : AppCompatActivity() {
         totalStoredCount: Int,
         networkStatus: BingoDataFetcher.Status,
         syncErrorMsg: String?,
-        sourceSummary: String
+        sourceSummary: String,
+        allowAuditRecord: Boolean = false
     ) {
         currentRecommendation = recommendation
         // Lock exactly one immutable prediction for the next sequential period.
@@ -502,12 +575,14 @@ class MainActivity : AppCompatActivity() {
         val cutoff = recommendation.lastDrawNo
         val target = cutoff.toLongOrNull()?.plus(1L)?.toString()
         binding.tvPredictionPeriod.text = if (target != null) {
-            "預測目標期：" + target + " 期｜參考截止：" + cutoff + " 期"
+            val prefix = if (networkStatus == BingoDataFetcher.Status.GREEN) "預測目標期：" else "暫估目標期："
+            prefix + target + " 期｜參考截止：" + cutoff + " 期" +
+                if (networkStatus == BingoDataFetcher.Status.GREEN) "" else "（資料未雙源核實，不列入正式稽核）"
         } else {
             "預測目標期：無法由最新期號推算"
         }
         binding.tvSourceSummary.text = sourceSummary
-        if (networkStatus != BingoDataFetcher.Status.RED) {
+        if (allowAuditRecord && networkStatus == BingoDataFetcher.Status.GREEN) {
             if (target != null) {
                 PredictionAuditStore(applicationContext).recordPrediction(
                     targetPeriod = target,
@@ -542,26 +617,27 @@ class MainActivity : AppCompatActivity() {
         }
         val m30 = recommendation.avgHitRate30
         val m200 = recommendation.avgHitRate200
-        // Hypergeometric null SD for selecting 20 from 80 when 20 are drawn.
-        val nullSdTop20 = kotlin.math.sqrt(20.0 * 0.25 * 0.75 * 60.0 / 79.0)
-        val z200 = if (m200.periods > 0) {
-            (m200.top20Avg - 5.0) / (nullSdTop20 / kotlin.math.sqrt(m200.periods.toDouble()))
-        } else 0.0
+        val audit20 = recommendation.auditTop20
         val verdict = when {
-            m200.periods < 100 -> "樣本不足（至少100期才作初步判讀）"
-            kotlin.math.abs(z200) < 1.96 -> "未達常用統計門檻；無足夠證據證明優於隨機"
-            z200 > 1.96 -> "高於隨機基準的訊號；仍須另一批獨立資料重複驗證"
-            else -> "低於隨機基準；需持續觀察並檢查資料"
+            audit20 == null || audit20.periods < 100 -> "樣本不足（至少100期才作初步判讀）"
+            audit20.meanCiLow > audit20.randomExpected -> "Bootstrap 95% 區間高於隨機基準；仍需獨立資料重複驗證"
+            audit20.meanCiHigh < audit20.randomExpected -> "Bootstrap 95% 區間低於隨機基準"
+            else -> "Bootstrap 95% 區間包含隨機基準；目前無足夠證據證明優勢"
         }
+        val auditLine = if (audit20 != null) {
+            "\nTop20 移動區塊 Bootstrap 95% CI: [" +
+                String.format(Locale.TAIWAN, "%.3f", audit20.meanCiLow) + ", " +
+                String.format(Locale.TAIWAN, "%.3f", audit20.meanCiHigh) + "]｜隨機基準 5.00"
+        } else "\nTop20 統計區間：樣本不足"
         binding.tvHitRateStats.text =
             "近30期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
             "\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
-            "\nTop20 隨機基準 Z值: " + String.format(Locale.TAIWAN, "%.2f", z200) + "｜" + verdict +
-            "\n※歷史回溯不代表未來命中；Z值為簡化隨機基準比較，期數相依及多重測試可能使其偏樂觀。"
+            auditLine + "｜" + verdict +
+            "\n※歷史回溯不代表未來命中；Bootstrap 區間仍受資料品質、時間相依及樣本數限制。"
         val hitDesc = if (recommendation.lastDrawHitsTop20.isNotEmpty()) {
             recommendation.lastDrawHitsTop20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) }
         } else "無"
-        binding.tvLastHitDetail.text = "第 " + recommendation.lastDrawNo + " 期命中 Top20: " + recommendation.lastDrawHitsTop20.size + " 顆 [" + hitDesc + "]"
+        binding.tvLastHitDetail.text = "上一期歷史前向回測（非本期預測）｜第 " + recommendation.lastDrawNo + " 期 Top20: " + recommendation.lastDrawHitsTop20.size + " 顆 [" + hitDesc + "]"
         binding.tvTop5.text = "🔥 Top 5 核心: " + recommendation.top5.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop10.text = "⚡ Top 10 黃金: " + recommendation.top10.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop20.text = "📋 Top 20 對標: " + recommendation.top20.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
