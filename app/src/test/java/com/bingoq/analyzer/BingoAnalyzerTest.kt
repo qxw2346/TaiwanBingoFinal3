@@ -1,4 +1,4 @@
-﻿package com.bingoq.analyzer
+package com.bingoq.analyzer
 import com.bingoq.analyzer.algorithm.BingoAnalyzerEngine
 import com.bingoq.analyzer.algorithm.RecommendationEngine
 import com.bingoq.analyzer.model.BingoDraw
@@ -65,15 +65,18 @@ class BingoAnalyzerTest {
         }
     }
     @Test
-    fun testEqualScoresUseStableAscendingNumberTieBreak() {
+    fun testEqualScoresUseStablePeriodSpecificTieBreak() {
         val tiedScores = (1..80).associateWith { 0.5 }
         val recommendation = RecommendationEngine.generate(
             scores = tiedScores,
             history = emptyList(),
             weights = WeightConfig.default()
         )
-        assertEquals((1..5).toList(), recommendation.top5)
-        assertEquals((1..10).toList(), recommendation.top10)
-        assertEquals((1..20).toList(), recommendation.top20)
+        val expectedRanking = (1..80).sortedBy {
+            BingoAnalyzerEngine.tieBreakKey("--", it)
+        }
+        assertEquals(expectedRanking.take(5).sorted(), recommendation.top5)
+        assertEquals(expectedRanking.take(10).sorted(), recommendation.top10)
+        assertEquals(expectedRanking.take(20).sorted(), recommendation.top20)
     }
 }
