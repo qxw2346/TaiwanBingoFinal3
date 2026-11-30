@@ -340,7 +340,11 @@ class MainActivity : AppCompatActivity() {
                     appendLine("⚡ Top 10 黃金: " + rec.top10.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("📋 Top 20 對標: " + rec.top20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("近30期歷史回溯平均（非未來保證）: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top20Avg) + "/5.00]")
-                    append("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
+                    appendLine("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
+                    rec.auditTop20?.let { audit ->
+                        append("Top20 區塊 Bootstrap 95% CI: [" + String.format(Locale.TAIWAN, "%.3f", audit.meanCiLow) +
+                            ", " + String.format(Locale.TAIWAN, "%.3f", audit.meanCiHigh) + "]")
+                    }
                 }
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("BingoTopNumbers", text))
@@ -437,6 +441,9 @@ class MainActivity : AppCompatActivity() {
                 if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
                     dao.insertDraws(result.draws)
                     dao.pruneOldDraws(DB_RETENTION_CAP)
+                    val verifiedForSettlement = result.draws.filter { it.drawNo in result.verifiedDrawNos }
+                    val settledCount = PredictionAuditStore(applicationContext).settleAvailable(verifiedForSettlement)
+                    if (settledCount > 0) android.util.Log.i("BingoAudit", "Backfill settled $settledCount verified prediction(s)")
                     withContext(Dispatchers.Main) {
                         lastNetworkStatus = result.status
                         lastSourceSummary = result.sourceSummary
@@ -473,6 +480,9 @@ class MainActivity : AppCompatActivity() {
                     if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
                         dao.insertDraws(result.draws)
                         dao.pruneOldDraws(DB_RETENTION_CAP)
+                        val verifiedForSettlement = result.draws.filter { it.drawNo in result.verifiedDrawNos }
+                        val settledCount = PredictionAuditStore(applicationContext).settleAvailable(verifiedForSettlement)
+                        if (settledCount > 0) android.util.Log.i("BingoAudit", "Sync settled $settledCount verified prediction(s)")
                     } else if (result.status == BingoDataFetcher.Status.YELLOW) {
                         syncErrorMsg = "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
                     } else {
@@ -581,22 +591,23 @@ class MainActivity : AppCompatActivity() {
         }
         val m30 = recommendation.avgHitRate30
         val m200 = recommendation.avgHitRate200
-        // Hypergeometric null SD for selecting 20 from 80 when 20 are drawn.
-        val nullSdTop20 = kotlin.math.sqrt(20.0 * 0.25 * 0.75 * 60.0 / 79.0)
-        val z200 = if (m200.periods > 0) {
-            (m200.top20Avg - 5.0) / (nullSdTop20 / kotlin.math.sqrt(m200.periods.toDouble()))
-        } else 0.0
+        val audit20 = recommendation.auditTop20
         val verdict = when {
-            m200.periods < 100 -> "樣本不足（至少100期才作初步判讀）"
-            kotlin.math.abs(z200) < 1.96 -> "未達常用統計門檻；無足夠證據證明優於隨機"
-            z200 > 1.96 -> "高於隨機基準的訊號；仍須另一批獨立資料重複驗證"
-            else -> "低於隨機基準；需持續觀察並檢查資料"
+            audit20 == null || audit20.periods < 100 -> "樣本不足（至少100期才作初步判讀）"
+            audit20.meanCiLow > audit20.randomExpected -> "Bootstrap 95% 區間高於隨機基準；仍需獨立資料重複驗證"
+            audit20.meanCiHigh < audit20.randomExpected -> "Bootstrap 95% 區間低於隨機基準"
+            else -> "Bootstrap 95% 區間包含隨機基準；目前無足夠證據證明優勢"
         }
+        val auditLine = if (audit20 != null) {
+            "\\nTop20 移動區塊 Bootstrap 95% CI: [" +
+                String.format(Locale.TAIWAN, "%.3f", audit20.meanCiLow) + ", " +
+                String.format(Locale.TAIWAN, "%.3f", audit20.meanCiHigh) + "]｜隨機基準 5.00"
+        } else "\\nTop20 統計區間：樣本不足"
         binding.tvHitRateStats.text =
             "近30期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
-            "\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
-            "\nTop20 隨機基準 Z值: " + String.format(Locale.TAIWAN, "%.2f", z200) + "｜" + verdict +
-            "\n※歷史回溯不代表未來命中；Z值為簡化隨機基準比較，期數相依及多重測試可能使其偏樂觀。"
+            "\\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
+            auditLine + "｜" + verdict +
+            "\\n※歷史回溯不代表未來命中；Bootstrap 區間仍受資料品質、時間相依及樣本數限制。"
         val hitDesc = if (recommendation.lastDrawHitsTop20.isNotEmpty()) {
             recommendation.lastDrawHitsTop20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) }
         } else "無"
