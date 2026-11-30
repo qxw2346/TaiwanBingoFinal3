@@ -1,12 +1,11 @@
-name: Build Android Debug APK
+name: Build Android APK
 
 on:
   push:
     branches:
       - main
       - master
-      - safety/in-place-upgrade-no-data-wipe
-      - optimization/hit-rate-v1
+      - release/stable-signing-v111
   pull_request:
     branches:
       - main
@@ -16,6 +15,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
 
     steps:
       - name: Checkout Repository
@@ -32,16 +33,50 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Restore permanent Android signing key
+        if: ${{ env.HAS_SIGNING_KEY == 'true' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-signing"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-signing/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android-signing/release.jks" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$STORE_PASSWORD" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEY_ALIAS=%s\n' "$KEY_ALIAS" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEY_PASSWORD=%s\n' "$KEY_PASSWORD" >> "$GITHUB_ENV"
+
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK Artifact
+      - name: Verify APK signature
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+      - name: Build Signed Release APK
+        if: ${{ env.HAS_SIGNING_KEY == 'true' }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v7
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload Signed Release APK Artifact
+        if: ${{ env.HAS_SIGNING_KEY == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-release-signed-apk
+          path: app/build/outputs/apk/release/app-release.apk
           archive: false
           if-no-files-found: error
