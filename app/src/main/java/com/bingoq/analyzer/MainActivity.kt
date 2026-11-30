@@ -599,15 +599,15 @@ class MainActivity : AppCompatActivity() {
             else -> "Bootstrap 95% 區間包含隨機基準；目前無足夠證據證明優勢"
         }
         val auditLine = if (audit20 != null) {
-            "\\nTop20 移動區塊 Bootstrap 95% CI: [" +
+            "\nTop20 移動區塊 Bootstrap 95% CI: [" +
                 String.format(Locale.TAIWAN, "%.3f", audit20.meanCiLow) + ", " +
                 String.format(Locale.TAIWAN, "%.3f", audit20.meanCiHigh) + "]｜隨機基準 5.00"
-        } else "\\nTop20 統計區間：樣本不足"
+        } else "\nTop20 統計區間：樣本不足"
         binding.tvHitRateStats.text =
             "近30期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
-            "\\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
+            "\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
             auditLine + "｜" + verdict +
-            "\\n※歷史回溯不代表未來命中；Bootstrap 區間仍受資料品質、時間相依及樣本數限制。"
+            "\n※歷史回溯不代表未來命中；Bootstrap 區間仍受資料品質、時間相依及樣本數限制。"
         val hitDesc = if (recommendation.lastDrawHitsTop20.isNotEmpty()) {
             recommendation.lastDrawHitsTop20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) }
         } else "無"
