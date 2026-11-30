@@ -421,7 +421,7 @@ class MainActivity : AppCompatActivity() {
                     decrementTask()
                     val displayStatus = freshStatus ?: BingoDataFetcher.Status.RED
                     val displaySummary = freshSummary
-                        ?: "本機快取：本次未重新核實；上次來源狀態如下：\\n" + lastSourceSummary
+                        ?: "本機快取：本次未重新核實；上次來源狀態如下：\n" + lastSourceSummary
                     updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, displayStatus, null, displaySummary)
                 }
             } catch (e: Exception) {
