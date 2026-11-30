@@ -394,7 +394,10 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("保留目前權重", null)
             .show()
     }
-    private fun recomputeFromLocalCache() {
+    private fun recomputeFromLocalCache(
+        freshStatus: BingoDataFetcher.Status? = null,
+        freshSummary: String? = null
+    ) {
         analysisJob?.cancel()
         val weightSnapshot = currentWeights.copy()
         incrementTask()
@@ -416,7 +419,10 @@ class MainActivity : AppCompatActivity() {
                 val recommendation = RecommendationEngine.generate(scores, analysisDraws, weightSnapshot)
                 withContext(Dispatchers.Main) {
                     decrementTask()
-                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, lastNetworkStatus, null, lastSourceSummary)
+                    val displayStatus = freshStatus ?: BingoDataFetcher.Status.RED
+                    val displaySummary = freshSummary
+                        ?: "本機快取：本次未重新核實；上次來源狀態如下：\\n" + lastSourceSummary
+                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, displayStatus, null, displaySummary)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -447,7 +453,7 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         lastNetworkStatus = result.status
                         lastSourceSummary = result.sourceSummary
-                        recomputeFromLocalCache()
+                        recomputeFromLocalCache(result.status, result.sourceSummary)
                     }
                 } else if (result.status == BingoDataFetcher.Status.YELLOW) {
                     android.util.Log.w("BingoBackfill", "Skipped unverified history write; waiting for both trusted sources")
