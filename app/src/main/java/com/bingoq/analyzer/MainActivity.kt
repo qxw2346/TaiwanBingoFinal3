@@ -520,7 +520,7 @@ class MainActivity : AppCompatActivity() {
                 val recommendation = RecommendationEngine.generate(scores, analysisDraws, weightSnapshot)
                 withContext(Dispatchers.Main) {
                     decrementTask()
-                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, networkStatus, syncErrorMsg, sourceSummary)
+                    updateAnalysisUI(scores, recommendation, analysisDraws.size, totalStoredCount, networkStatus, syncErrorMsg, sourceSummary, allowAuditRecord = networkStatus == BingoDataFetcher.Status.GREEN)
                     if (totalStoredCount < BACKFILL_THRESHOLD) {
                         startBackgroundBackfillIfNeeded()
                     }
@@ -541,7 +541,8 @@ class MainActivity : AppCompatActivity() {
         totalStoredCount: Int,
         networkStatus: BingoDataFetcher.Status,
         syncErrorMsg: String?,
-        sourceSummary: String
+        sourceSummary: String,
+        allowAuditRecord: Boolean = false
     ) {
         currentRecommendation = recommendation
         // Lock exactly one immutable prediction for the next sequential period.
@@ -556,7 +557,7 @@ class MainActivity : AppCompatActivity() {
             "預測目標期：無法由最新期號推算"
         }
         binding.tvSourceSummary.text = sourceSummary
-        if (networkStatus == BingoDataFetcher.Status.GREEN) {
+        if (allowAuditRecord && networkStatus == BingoDataFetcher.Status.GREEN) {
             if (target != null) {
                 PredictionAuditStore(applicationContext).recordPrediction(
                     targetPeriod = target,
