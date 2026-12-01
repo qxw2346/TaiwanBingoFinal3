@@ -7,6 +7,7 @@ on:
       - master
       - safety/in-place-upgrade-no-data-wipe
       - optimization/hit-rate-v1
+      - fix/v3.3.8-fast-live-sync
   pull_request:
     branches:
       - main
