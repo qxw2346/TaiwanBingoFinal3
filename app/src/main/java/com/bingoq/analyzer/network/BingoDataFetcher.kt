@@ -43,7 +43,7 @@ class BingoDataFetcher {
 
                 // Only the two validated sources are active; fetch concurrently.
                 val officialDeferred = async(Dispatchers.IO) {
-                    fetchFromTaiwanLotteryApi(daysToFetch)
+                    fetchFromTaiwanLotteryApi(daysToFetch, fullBackfill)
                 }
                 val historyDeferred = async(Dispatchers.IO) { fetchFromTimetable() }
 
@@ -107,7 +107,7 @@ class BingoDataFetcher {
             }
         }
 
-    private fun fetchFromTaiwanLotteryApi(days: Int): List<BingoDraw> {
+    private fun fetchFromTaiwanLotteryApi(days: Int, fullBackfill: Boolean): List<BingoDraw> {
         val results = mutableListOf<BingoDraw>()
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("Asia/Taipei")
