@@ -52,21 +52,6 @@ jobs:
           echo "=== Current APK package/version ==="
           "$BUILD_TOOLS/aapt" dump badging "$APK" | head -n 1
 
-      - name: Compare previous main APK signature
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p /tmp/previous-apk
-          gh run download 46441171482 --name app-debug.apk --dir /tmp/previous-apk
-          OLD_APK="$(find /tmp/previous-apk -type f -name '*.apk' | head -n 1)"
-          test -n "$OLD_APK"
-          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          echo "=== Previous main APK signature ==="
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OLD_APK"
-          echo "=== Previous main APK package/version ==="
-          "$BUILD_TOOLS/aapt" dump badging "$OLD_APK" | head -n 1
-
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
         with:
