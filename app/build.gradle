@@ -10,13 +10,22 @@ android {
         applicationId "com.bingoq.analyzer"
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName "1.1.1"
+        versionCode 4
+        versionName "1.2.0"
+        manifestPlaceholders = [appLabel: "賓果賓果量化分析儀"]
     }
     buildFeatures {
-    dataBinding = true
-}
+        dataBinding = true
+    }
     buildTypes {
+        debug {
+            // The previous installed APK was signed with an unavailable key.
+            // A distinct package lets users install this build without uninstalling
+            // or overwriting the existing app and its private data.
+            applicationIdSuffix ".next"
+            versionNameSuffix "-parallel"
+            manifestPlaceholders = [appLabel: "賓果賓果量化分析儀（新版並行）"]
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
