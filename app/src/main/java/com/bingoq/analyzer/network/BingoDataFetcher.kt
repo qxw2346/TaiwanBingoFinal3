@@ -39,7 +39,7 @@ class BingoDataFetcher {
     suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult =
         withContext(Dispatchers.IO) {
             coroutineScope {
-                val daysToFetch = if (fullBackfill) 5 else 2
+                val daysToFetch = if (fullBackfill) 5 else 1
 
                 // Only the two validated sources are active; fetch concurrently.
                 val officialDeferred = async(Dispatchers.IO) {
@@ -122,7 +122,7 @@ class BingoDataFetcher {
                     "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/LatestBingoResult",
                     results
                 )
-                if (days == 1 && latestSuccess) {
+                if (!fullBackfill && latestSuccess) {
                     return results.distinctBy { it.drawNo }
                 }
             }
