@@ -14,6 +14,10 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,6 +42,35 @@ jobs:
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Verify current APK signature and package metadata
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          echo "=== Current APK signature ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          echo "=== Current APK package/version ==="
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | head -n 1
+
+      - name: Compare previous main APK signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/previous-apk
+          curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/15389806187/zip" \
+            -o /tmp/previous-apk/artifact.zip
+          unzip -q /tmp/previous-apk/artifact.zip -d /tmp/previous-apk/unpacked
+          OLD_APK="$(find /tmp/previous-apk/unpacked -type f -name '*.apk' | head -n 1)"
+          test -n "$OLD_APK"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          echo "=== Previous main APK signature ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OLD_APK"
+          echo "=== Previous main APK package/version ==="
+          "$BUILD_TOOLS/aapt" dump badging "$OLD_APK" | head -n 1
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
