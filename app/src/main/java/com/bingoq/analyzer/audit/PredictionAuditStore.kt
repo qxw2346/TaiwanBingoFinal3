@@ -1,6 +1,7 @@
 package com.bingoq.analyzer.audit
 
 import android.content.Context
+import com.bingoq.analyzer.algorithm.BingoAnalyzerEngine
 import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.WeightConfig
 import org.json.JSONArray
@@ -192,7 +193,8 @@ class PredictionAuditStore(context: Context) {
         if (!validRankings(top5, top10, top20)) return false
 
         val rankedByScore = scores.entries.sortedWith(
-            compareByDescending<Map.Entry<Int, Double>> { it.value }.thenBy { it.key }
+            compareByDescending<Map.Entry<Int, Double>> { it.value }
+                .thenBy { BingoAnalyzerEngine.tieBreakKey(cutoffPeriod, it.key) }
         ).map { it.key }
         // Keep the three published lists internally consistent with the score table.
         return top5 == rankedByScore.take(5) &&
