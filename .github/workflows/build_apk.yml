@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/previous-apk
-          gh run download 46441171482 --name app-debug-apk --dir /tmp/previous-apk
+          gh run download 46441171482 --name app-debug.apk --dir /tmp/previous-apk
           OLD_APK="$(find /tmp/previous-apk -type f -name '*.apk' | head -n 1)"
           test -n "$OLD_APK"
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
