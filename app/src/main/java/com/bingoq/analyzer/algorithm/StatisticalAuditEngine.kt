@@ -28,7 +28,7 @@ object StatisticalAuditEngine {
         val evaluatedPeriods: Int,
         val cutoffPeriod: String,
         val targetNewestPeriod: String,
-        val top5: Metric,
+        val top3: Metric,
         val top10: Metric,
         val top20: Metric
     )
@@ -61,7 +61,7 @@ object StatisticalAuditEngine {
         validateHistory(historyNewestFirst)
         require(requestedPeriods > 0) { "回測期數必須大於 0" }
         val periods = minOf(requestedPeriods, historyNewestFirst.size - 1)
-        val hits5 = ArrayList<Int>(periods)
+        val hits3 = ArrayList<Int>(periods)
         val hits10 = ArrayList<Int>(periods)
         val hits20 = ArrayList<Int>(periods)
 
@@ -79,7 +79,7 @@ object StatisticalAuditEngine {
                 )
                 .map { it.key }
             val actual = historyNewestFirst[t].numbers.toHashSet()
-            hits5 += ranked.take(5).count { it in actual }
+            hits3 += ranked.take(3).count { it in actual }
             hits10 += ranked.take(10).count { it in actual }
             hits20 += ranked.take(20).count { it in actual }
         }
@@ -88,7 +88,7 @@ object StatisticalAuditEngine {
             evaluatedPeriods = periods,
             cutoffPeriod = historyNewestFirst[periods].drawNo,
             targetNewestPeriod = historyNewestFirst.first().drawNo,
-            top5 = summarize(5, hits5),
+            top3 = summarize(3, hits3),
             top10 = summarize(10, hits10),
             top20 = summarize(20, hits20)
         )
