@@ -24,7 +24,7 @@ object RecommendationEngine {
         var lastActual = emptyList<Int>()
         // These hit lists must come from a prediction made BEFORE the target draw.
         // They are populated by the walk-forward loop below, never by today's ranking.
-        var hit5 = emptyList<Int>()
+        var hit3 = emptyList<Int>()
         var hit10 = emptyList<Int>()
         var hit20 = emptyList<Int>()
         if (history.isNotEmpty()) {
@@ -64,7 +64,7 @@ object RecommendationEngine {
                 auditHits10 += periodHits10.size
                 auditHits20 += periodHits20.size
                 if (t == 0) {
-                    hit5 = periodHits3
+                    hit3 = periodHits3
                     hit10 = periodHits10
                     hit20 = periodHits20
                 }
@@ -88,7 +88,7 @@ object RecommendationEngine {
             top20 = top20,
             lastDrawNo = lastNo,
             lastDrawActual = lastActual,
-            lastDrawHitsTop3 = hit5,
+            lastDrawHitsTop3 = hit3,
             lastDrawHitsTop10 = hit10,
             lastDrawHitsTop20 = hit20,
             avgHitRate10 = metrics10,
