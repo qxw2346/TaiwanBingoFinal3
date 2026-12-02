@@ -79,10 +79,10 @@ class WeightManager(context: Context) {
                 trainPeriods = 0,
                 valPeriods = 0,
                 oosPeriods = 0,
-                originalTop5Hit = 0.0,
+                originalTop3Hit = 0.0,
                 originalTop10Hit = 0.0,
                 originalTop20Hit = 0.0,
-                bestTop5Hit = 0.0,
+                bestTop3Hit = 0.0,
                 bestTop10Hit = 0.0,
                 bestTop20Hit = 0.0,
                 oosHitRate = 0.0
@@ -99,11 +99,11 @@ class WeightManager(context: Context) {
         val periodActuals = Array(totalTestPeriods) { t -> history[t].numbers.toSet() }
 
         fun evaluateCached(weights: WeightConfig, startT: Int, endT: Int): Triple<Double, Double, Double> {
-            var h5 = 0
+            var h3 = 0
             var h10 = 0
             var h20 = 0
             val count = endT - startT
-            if (count <= 0) return Triple(1.25, 2.50, 5.00)
+            if (count <= 0) return Triple(0.75, 2.50, 5.00)
             for (t in startT until endT) {
                 val scores = BingoAnalyzerEngine.scoreFromFactorMatrix(periodMatrices[t], weights)
                 val cutoff = history[t + 1].drawNo
@@ -112,16 +112,16 @@ class WeightManager(context: Context) {
                         .thenBy { BingoAnalyzerEngine.tieBreakKey(cutoff, it.key) }
                 ).map { it.key }
                 val actual = periodActuals[t]
-                h5 += ranked.take(5).count { it in actual }
+                h3 += ranked.take(5).count { it in actual }
                 h10 += ranked.take(10).count { it in actual }
                 h20 += ranked.take(20).count { it in actual }
             }
-            return Triple(h5.toDouble() / count, h10.toDouble() / count, h20.toDouble() / count)
+            return Triple(h3.toDouble() / count, h10.toDouble() / count, h20.toDouble() / count)
         }
 
-        // Top20 is the primary objective; Top10 and Top5 remain secondary objectives.
+        // Top20 is the primary objective; Top10 and Top3 remain secondary objectives.
         fun metric(res: Triple<Double, Double, Double>): Double =
-            res.third + 0.50 * res.second + 0.25 * res.first
+            res.first / 0.75 + 0.50 * (res.second / 2.50) + 0.25 * (res.third / 5.00)
 
         val trainStart = oosPeriods + valPeriods
         val trainEnd = totalTestPeriods
@@ -138,7 +138,7 @@ class WeightManager(context: Context) {
             // Favor validation performance, retain some training signal, and penalize
             // candidates whose Top20 result changes sharply between the two periods.
             return 0.35 * metric(train) + 0.65 * metric(validation) -
-                0.15 * kotlin.math.abs(train.third - validation.third) -
+                0.15 * kotlin.math.abs(train.first - validation.first) / 0.75 -
                 regularization(weights)
         }
 
@@ -236,17 +236,17 @@ class WeightManager(context: Context) {
             trainPeriods = trainPeriods,
             valPeriods = valPeriods,
             oosPeriods = oosPeriods,
-            originalTop5Hit = origPerf.first,
+            originalTop3Hit = origPerf.first,
             originalTop10Hit = origPerf.second,
             originalTop20Hit = origPerf.third,
-            bestTop5Hit = bestPerf.first,
+            bestTop3Hit = bestPerf.first,
             bestTop10Hit = bestPerf.second,
             bestTop20Hit = bestPerf.third,
             oosHitRate = oosPerf.third,
-            originalOosTop5Hit = originalOosPerf.first,
+            originalOosTop3Hit = originalOosPerf.first,
             originalOosTop10Hit = originalOosPerf.second,
             originalOosTop20Hit = originalOosPerf.third,
-            bestOosTop5Hit = oosPerf.first,
+            bestOosTop3Hit = oosPerf.first,
             bestOosTop10Hit = oosPerf.second,
             bestOosTop20Hit = oosPerf.third
         )
