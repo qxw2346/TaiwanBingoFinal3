@@ -118,7 +118,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:text="近 30 期盲測: Top5[--] Top10[--] Top20[--]"
+                            android:text="近 30 期盲測: Top3[--] Top10[--] Top20[--]"
                             android:textColor="#FFFFFF"
                             android:textSize="13sp" />
 
