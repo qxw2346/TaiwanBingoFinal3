@@ -9,6 +9,7 @@ on:
       - optimization/hit-rate-v1
       - fix/v3.3.8-fast-live-sync
       - release/parallel-install-no-data-loss
+      - integration/top3-parallel-install-v2
   pull_request:
     branches:
       - main
