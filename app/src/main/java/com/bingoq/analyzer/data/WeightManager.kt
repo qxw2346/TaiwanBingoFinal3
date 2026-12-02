@@ -112,14 +112,14 @@ class WeightManager(context: Context) {
                         .thenBy { BingoAnalyzerEngine.tieBreakKey(cutoff, it.key) }
                 ).map { it.key }
                 val actual = periodActuals[t]
-                h3 += ranked.take(5).count { it in actual }
+                h3 += ranked.take(3).count { it in actual }
                 h10 += ranked.take(10).count { it in actual }
                 h20 += ranked.take(20).count { it in actual }
             }
             return Triple(h3.toDouble() / count, h10.toDouble() / count, h20.toDouble() / count)
         }
 
-        // Top20 is the primary objective; Top10 and Top3 remain secondary objectives.
+        // Top3 is the primary objective; Top10 and Top20 are secondary guardrails.
         fun metric(res: Triple<Double, Double, Double>): Double =
             res.first / 0.75 + 0.50 * (res.second / 2.50) + 0.25 * (res.third / 5.00)
 
