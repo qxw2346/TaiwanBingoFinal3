@@ -60,7 +60,7 @@ class StatisticalAuditEngineTest {
         val report = StatisticalAuditEngine.evaluate(draws(20), 5) {
             (1..80).associateWith { 0.5 }
         }
-        assertEquals(5, report.top3.k)
+        assertEquals(3, report.top3.k)
         assertEquals(10, report.top10.k)
         assertEquals(20, report.top20.k)
         assertTrue(report.top20.meanCiLow <= report.top20.meanCiHigh)
