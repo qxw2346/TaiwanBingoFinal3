@@ -18,7 +18,7 @@ class PredictionAuditStore(context: Context) {
 
     @Synchronized
     fun recordPrediction(targetPeriod: String, cutoffPeriod: String, scores: Map<Int, Double>,
-        top5: List<Int>, top10: List<Int>, top20: List<Int>, weights: WeightConfig,
+        top3: List<Int>, top10: List<Int>, top20: List<Int>, weights: WeightConfig,
         historyCount: Int, sourceStatus: String): Boolean {
         if (targetPeriod.isBlank() || cutoffPeriod.isBlank() || scores.isEmpty()) return false
         if (!verify().valid) return false
@@ -26,10 +26,10 @@ class PredictionAuditStore(context: Context) {
         val scoreJson = JSONObject()
         scores.toSortedMap().forEach { (n, v) -> if (v.isFinite()) scoreJson.put(n.toString(), v) }
         val payload = JSONObject().apply {
-            put("type", "PREDICTION"); put("schemaVersion", 1)
+            put("type", "PREDICTION"); put("schemaVersion", 2)
             put("targetPeriod", targetPeriod); put("cutoffPeriod", cutoffPeriod)
             put("createdAtEpochMs", System.currentTimeMillis()); put("timezone", "Asia/Taipei")
-            put("top5", JSONArray(top5)); put("top10", JSONArray(top10)); put("top20", JSONArray(top20))
+            put("top3", JSONArray(top3)); put("top10", JSONArray(top10)); put("top20", JSONArray(top20))
             put("scores", scoreJson); put("weights", JSONObject(weights.toJson()))
             put("historyCount", historyCount); put("sourceStatus", sourceStatus)
             put("algorithm", "BingoAnalyzerEngine/RecommendationEngine")
@@ -49,11 +49,11 @@ class PredictionAuditStore(context: Context) {
             if (target.isBlank() || target in settled) continue
             val actual = drawsByPeriod[target] ?: continue
             val actualSet = actual.numbers.toSet()
-            val top5 = p.optJSONArray("top5").toIntList()
+            val top3 = (p.optJSONArray("top3") ?: p.optJSONArray("top5")).toIntList()
             val top10 = p.optJSONArray("top10").toIntList()
             val top20 = p.optJSONArray("top20").toIntList()
             val event = JSONObject().apply {
-                put("type", "SETTLEMENT"); put("schemaVersion", 1); put("targetPeriod", target)
+                put("type", "SETTLEMENT"); put("schemaVersion", 2); put("targetPeriod", target)
                 put("cutoffPeriod", p.optString("cutoffPeriod")); put("settledAtEpochMs", System.currentTimeMillis())
                 put("actualNumbers", JSONArray(actual.numbers.sorted()))
                 // Some fallback providers omit timestamps. Never serialize an empty or
@@ -62,7 +62,7 @@ class PredictionAuditStore(context: Context) {
                 put("actualDrawTime", actualTime.takeUnless {
                     it.isBlank() || it.startsWith("0001-01-01")
                 } ?: "")
-                put("top5Hits", JSONArray(top5.filter { it in actualSet }))
+                put("top3Hits", JSONArray(top3.filter { it in actualSet }))
                 put("top10Hits", JSONArray(top10.filter { it in actualSet }))
                 put("top20Hits", JSONArray(top20.filter { it in actualSet }))
                 put("predictionCreatedAtEpochMs", p.optLong("createdAtEpochMs"))
