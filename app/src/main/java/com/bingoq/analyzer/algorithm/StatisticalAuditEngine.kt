@@ -79,7 +79,7 @@ object StatisticalAuditEngine {
                 )
                 .map { it.key }
             val actual = historyNewestFirst[t].numbers.toHashSet()
-            hits3 += ranked.take(5).count { it in actual }
+            hits3 += ranked.take(3).count { it in actual }
             hits10 += ranked.take(10).count { it in actual }
             hits20 += ranked.take(20).count { it in actual }
         }
@@ -88,7 +88,7 @@ object StatisticalAuditEngine {
             evaluatedPeriods = periods,
             cutoffPeriod = historyNewestFirst[periods].drawNo,
             targetNewestPeriod = historyNewestFirst.first().drawNo,
-            top3 = summarize(5, hits3),
+            top3 = summarize(3, hits3),
             top10 = summarize(10, hits10),
             top20 = summarize(20, hits20)
         )
