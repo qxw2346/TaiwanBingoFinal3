@@ -60,7 +60,7 @@ class StatisticalAuditEngineTest {
         val report = StatisticalAuditEngine.evaluate(draws(20), 5) {
             (1..80).associateWith { 0.5 }
         }
-        assertEquals(5, report.top5.k)
+        assertEquals(5, report.top3.k)
         assertEquals(10, report.top10.k)
         assertEquals(20, report.top20.k)
         assertTrue(report.top20.meanCiLow <= report.top20.meanCiHigh)
@@ -72,7 +72,7 @@ class StatisticalAuditEngineTest {
         val history = listOf(BingoDraw("115000001", "2026-11-26", (1..20).toList()))
         val result = RecommendationEngine.generate(scores, history, WeightConfig.default())
 
-        assertEquals((80 downTo 76).toList(), result.top5)
+        assertEquals((80 downTo 78).toList(), result.top3)
         assertEquals((80 downTo 71).toList(), result.top10)
         assertEquals((80 downTo 61).toList(), result.top20)
     }
