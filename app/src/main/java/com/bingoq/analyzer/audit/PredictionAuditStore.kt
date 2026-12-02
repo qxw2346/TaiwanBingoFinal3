@@ -49,7 +49,9 @@ class PredictionAuditStore(context: Context) {
             if (target.isBlank() || target in settled) continue
             val actual = drawsByPeriod[target] ?: continue
             val actualSet = actual.numbers.toSet()
-            val top3 = (p.optJSONArray("top3") ?: p.optJSONArray("top5")).toIntList()
+            val hasTop3Prediction = p.has("top3")
+            val top3 = if (hasTop3Prediction) p.optJSONArray("top3").toIntList() else emptyList()
+            val legacyTop5 = if (!hasTop3Prediction) p.optJSONArray("top5").toIntList() else emptyList()
             val top10 = p.optJSONArray("top10").toIntList()
             val top20 = p.optJSONArray("top20").toIntList()
             val event = JSONObject().apply {
@@ -62,7 +64,12 @@ class PredictionAuditStore(context: Context) {
                 put("actualDrawTime", actualTime.takeUnless {
                     it.isBlank() || it.startsWith("0001-01-01")
                 } ?: "")
-                put("top3Hits", JSONArray(top3.filter { it in actualSet }))
+                if (hasTop3Prediction) {
+                    put("top3Hits", JSONArray(top3.filter { it in actualSet }))
+                } else {
+                    // Preserve the original meaning of pre-migration Top5 predictions.
+                    put("top5Hits", JSONArray(legacyTop5.filter { it in actualSet }))
+                }
                 put("top10Hits", JSONArray(top10.filter { it in actualSet }))
                 put("top20Hits", JSONArray(top20.filter { it in actualSet }))
                 put("predictionCreatedAtEpochMs", p.optLong("createdAtEpochMs"))
