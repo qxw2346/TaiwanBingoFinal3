@@ -119,9 +119,9 @@ class WeightManager(context: Context) {
             return Triple(h3.toDouble() / count, h10.toDouble() / count, h20.toDouble() / count)
         }
 
-        // Top3 is the primary objective; Top10 and Top20 are secondary guardrails.
+        // Preserve the existing Top20-primary objective; Top10 and Top3 remain secondary objectives.
         fun metric(res: Triple<Double, Double, Double>): Double =
-            res.first / 0.75 + 0.50 * (res.second / 2.50) + 0.25 * (res.third / 5.00)
+            res.third + 0.50 * res.second + 0.25 * res.first
 
         val trainStart = oosPeriods + valPeriods
         val trainEnd = totalTestPeriods
@@ -138,7 +138,7 @@ class WeightManager(context: Context) {
             // Favor validation performance, retain some training signal, and penalize
             // candidates whose Top20 result changes sharply between the two periods.
             return 0.35 * metric(train) + 0.65 * metric(validation) -
-                0.15 * kotlin.math.abs(train.first - validation.first) / 0.75 -
+                0.15 * kotlin.math.abs(train.third - validation.third) -
                 regularization(weights)
         }
 
