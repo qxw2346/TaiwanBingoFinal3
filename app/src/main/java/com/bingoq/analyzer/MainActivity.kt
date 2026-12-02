@@ -355,11 +355,11 @@ class MainActivity : AppCompatActivity() {
                     val target = cutoff.toLongOrNull()?.plus(1L)?.toString() ?: "未知"
                     appendLine("預測目標期：" + target + " 期")
                     appendLine("參考截止期：" + cutoff + " 期")
-                    appendLine("🔥 Top 5 核心: " + rec.top5.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
+                    appendLine("🔥 Top 3 核心: " + rec.top3.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("⚡ Top 10 黃金: " + rec.top10.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("📋 Top 20 對標: " + rec.top20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
-                    appendLine("近30期歷史回溯平均（非未來保證）: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top20Avg) + "/5.00]")
-                    appendLine("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
+                    appendLine("近30期歷史回溯平均（非未來保證）: Top3[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top20Avg) + "/5.00]")
+                    appendLine("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top3[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
                     rec.auditTop20?.let { audit ->
                         append("Top20 區塊 Bootstrap 95% CI: [" + String.format(Locale.TAIWAN, "%.3f", audit.meanCiLow) +
                             ", " + String.format(Locale.TAIWAN, "%.3f", audit.meanCiHigh) + "]")
@@ -377,19 +377,19 @@ class MainActivity : AppCompatActivity() {
             appendLine("(訓練: " + res.trainPeriods + " 期 | 驗證: " + res.valPeriods + " 期 | 獨立 OOS: " + res.oosPeriods + " 期)")
             appendLine()
             appendLine("【原基準權重表現】:")
-            appendLine("• Top 5 : " + String.format(Locale.TAIWAN, "%.2f", res.originalTop5Hit) + " 顆 (隨機基準 1.25)")
+            appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.originalTop3Hit) + " 顆 (隨機基準 0.75)")
             appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.originalTop10Hit) + " 顆 (隨機基準 2.50)")
             appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.originalTop20Hit) + " 顆 (訓練+驗證集；隨機基準 5.00)")
             appendLine()
             appendLine("【最佳化權重表現】:")
-            appendLine("• Top 5 : " + String.format(Locale.TAIWAN, "%.2f", res.bestTop5Hit) + " 顆")
+            appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.bestTop3Hit) + " 顆")
             appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop10Hit) + " 顆")
             appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop20Hit) + " 顆 (訓練+驗證集；不是最終盲測)")
             appendLine()
             appendLine("【最新獨立 OOS 盲測比較】")
-            appendLine("原權重 Top5/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.originalOosTop5Hit, res.originalOosTop10Hit, res.originalOosTop20Hit))
-            appendLine("新權重 Top5/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop5Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
-            appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 1.25 / 2.50 / 5.00")
+            appendLine("原權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.originalOosTop3Hit, res.originalOosTop10Hit, res.originalOosTop20Hit))
+            appendLine("新權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop3Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
+            appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 0.75 / 2.50 / 5.00")
             appendLine()
             append("推薦方案: A:" + res.bestWeights.wA + " B:" + res.bestWeights.wB + " C:" + res.bestWeights.wC + " D:" + res.bestWeights.wD + " E:" + res.bestWeights.wE + " F:" + res.bestWeights.wF + " G:" + res.bestWeights.wG + " H:" + res.bestWeights.wH + " I:" + res.bestWeights.wI)
         }
@@ -531,7 +531,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tvPredictionPeriod.text = "預測目標期：尚無可核實資料"
                         binding.tvSecurityBadge.text = "✕ 無資料"
                         binding.tvSecurityBadge.setTextColor(Color.parseColor("#FF4D4F"))
-                        binding.tvTop5.text = "🔥 Top 5 核心: 等待同步真實開獎..."
+                        binding.tvTop3.text = "🔥 Top 3 核心: 等待同步真實開獎..."
                         binding.tvTop10.text = "⚡ Top 10 黃金: 等待同步真實開獎..."
                         binding.tvTop20.text = "📋 Top 20 對標: 等待同步真實開獎..."
                         // If the fast latest endpoint is unavailable on first launch,
@@ -588,7 +588,7 @@ class MainActivity : AppCompatActivity() {
                     targetPeriod = target,
                     cutoffPeriod = cutoff,
                     scores = scores,
-                    top5 = recommendation.top5,
+                    top3 = recommendation.top3,
                     top10 = recommendation.top10,
                     top20 = recommendation.top20,
                     weights = currentWeights.copy(),
@@ -630,15 +630,15 @@ class MainActivity : AppCompatActivity() {
                 String.format(Locale.TAIWAN, "%.3f", audit20.meanCiHigh) + "]｜隨機基準 5.00"
         } else "\nTop20 統計區間：樣本不足"
         binding.tvHitRateStats.text =
-            "近30期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
-            "\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
+            "近30期歷史回溯平均: Top3[" + String.format(Locale.TAIWAN, "%.2f", m30.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
+            "\n近" + m200.periods + "期歷史回溯平均: Top3[" + String.format(Locale.TAIWAN, "%.2f", m200.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
             auditLine + "｜" + verdict +
             "\n※歷史回溯不代表未來命中；Bootstrap 區間仍受資料品質、時間相依及樣本數限制。"
         val hitDesc = if (recommendation.lastDrawHitsTop20.isNotEmpty()) {
             recommendation.lastDrawHitsTop20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) }
         } else "無"
         binding.tvLastHitDetail.text = "上一期歷史前向回測（非本期預測）｜第 " + recommendation.lastDrawNo + " 期 Top20: " + recommendation.lastDrawHitsTop20.size + " 顆 [" + hitDesc + "]"
-        binding.tvTop5.text = "🔥 Top 5 核心: " + recommendation.top5.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
+        binding.tvTop3.text = "🔥 Top 3 核心: " + recommendation.top3.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop10.text = "⚡ Top 10 黃金: " + recommendation.top10.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop20.text = "📋 Top 20 對標: " + recommendation.top20.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         renderHeatmap(scores)
