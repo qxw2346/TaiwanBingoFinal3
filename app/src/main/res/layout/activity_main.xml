@@ -535,11 +535,11 @@
                             android:textStyle="bold" />
 
                         <TextView
-                            android:id="@+id/tvTop5"
+                            android:id="@+id/tvTop3"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="🔥 Top 5 核心: 計算中..."
+                            android:text="🔥 Top 3 核心: 計算中..."
                             android:textColor="#FFFFFF"
                             android:textSize="13sp"
                             android:textStyle="bold" />
