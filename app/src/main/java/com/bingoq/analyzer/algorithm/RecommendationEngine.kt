@@ -54,7 +54,7 @@ object RecommendationEngine {
                         .thenBy { BingoAnalyzerEngine.tieBreakKey(cutoffPeriod, it.key) }
                 ).map { it.key }
                 val actual = history[t].numbers.toSet()
-                val periodHits3 = periodSorted.take(5).filter { it in actual }
+                val periodHits3 = periodSorted.take(3).filter { it in actual }
                 val periodHits10 = periodSorted.take(10).filter { it in actual }
                 val periodHits20 = periodSorted.take(20).filter { it in actual }
                 sum3 += periodHits3.size
