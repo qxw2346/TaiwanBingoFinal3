@@ -34,7 +34,7 @@ class BingoAnalyzerTest {
             mockDraws,
             weights
         )
-        assertEquals(5, rec.top5.size)
+        assertEquals(3, rec.top3.size)
         assertEquals(10, rec.top10.size)
         assertEquals(20, rec.top20.size)
         assertTrue(rec.avgHitRate30.periods in 1..30)
@@ -73,7 +73,7 @@ class BingoAnalyzerTest {
             history = emptyList(),
             weights = WeightConfig.default()
         )
-        assertEquals(expected.take(5), recommendation.top5)
+        assertEquals(expected.take(3), recommendation.top3)
         assertEquals(expected.take(10), recommendation.top10)
         assertEquals(expected.take(20), recommendation.top20)
     }
