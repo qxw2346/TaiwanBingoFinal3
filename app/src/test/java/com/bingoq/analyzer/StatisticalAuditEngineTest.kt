@@ -38,6 +38,14 @@ class StatisticalAuditEngineTest {
     }
 
     @Test
+    fun top3RandomBaselineIsThreeQuarterHitPerDraw() {
+        val metric = StatisticalAuditEngine.summarize(3, List(50) { 0 })
+        assertEquals(0.75, metric.randomExpected, 1e-12)
+        assertEquals(3, metric.k)
+        assertEquals(50, metric.periods)
+    }
+
+    @Test
     fun rejectsDuplicateOrInvalidDraws() {
         val valid = draws(3)
         val duplicatePeriod = valid.toMutableList().apply { this[1] = this[0] }
