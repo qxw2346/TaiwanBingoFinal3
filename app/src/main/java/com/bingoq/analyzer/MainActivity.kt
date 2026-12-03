@@ -408,17 +408,7 @@ class MainActivity : AppCompatActivity() {
         analysisJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                val cachedDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
-                val analysisDraws = if (provisionalOfficialDraws.isNotEmpty()) {
-                    // Prefer the official candidate for a duplicate period, but keep
-                    // the provisional merge in memory only; Room remains unchanged.
-                    (provisionalOfficialDraws + cachedDraws)
-                        .distinctBy { it.drawNo }
-                        .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-                        .take(ANALYSIS_WINDOW_LIMIT)
-                } else {
-                    cachedDraws
-                }
+                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
                 val totalStoredCount = dao.getDrawCount()
                 // Cached history is not fresh cross-source evidence; settlement is allowed
                 // only in the successful network-sync path below.
@@ -571,7 +561,17 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastNetworkStatus = networkStatus
                 lastSourceSummary = sourceSummary
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val cachedDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = if (provisionalOfficialDraws.isNotEmpty()) {
+                    // Prefer the official candidate for a duplicate period, but keep
+                    // the provisional merge in memory only; Room remains unchanged.
+                    (provisionalOfficialDraws + cachedDraws)
+                        .distinctBy { it.drawNo }
+                        .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                        .take(ANALYSIS_WINDOW_LIMIT)
+                } else {
+                    cachedDraws
+                }
                 val totalStoredCount = dao.getDrawCount()
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
