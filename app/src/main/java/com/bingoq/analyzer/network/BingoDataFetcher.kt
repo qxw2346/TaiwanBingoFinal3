@@ -36,7 +36,10 @@ class BingoDataFetcher {
         .callTimeout(3, TimeUnit.SECONDS)
         .build()
 
-    suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult =
+    suspend fun fetchAndVerify(
+        fullBackfill: Boolean = false,
+        onOfficialCandidate: (suspend (List<BingoDraw>, Long) -> Unit)? = null
+    ): FetchResult =
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val daysToFetch = if (fullBackfill) 5 else 1
@@ -56,8 +59,20 @@ class BingoDataFetcher {
                 }
 
                 val (officialRows, officialMs) = officialDeferred.await()
-                val (historyRows, historyMs) = historyDeferred.await()
                 val listOfficial = officialRows.sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+
+                // Publish a provisional official candidate immediately, before awaiting
+                // the slower secondary HTML source. The caller must keep it in memory
+                // only; this callback is not a verification or persistence boundary.
+                if (!fullBackfill && listOfficial.isNotEmpty() && onOfficialCandidate != null) {
+                    try {
+                        onOfficialCandidate.invoke(listOfficial.take(1000), officialMs)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                    }
+                }
+
+                val (historyRows, historyMs) = historyDeferred.await()
                 val listHistory = historyRows.sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
 
                 val sources = listOf(
