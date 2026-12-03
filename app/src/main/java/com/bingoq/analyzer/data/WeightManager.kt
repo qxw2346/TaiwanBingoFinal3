@@ -73,12 +73,12 @@ class WeightManager(context: Context) {
         // Newest-first indexing: each target t is scored only from rows t+1..end.
         // Five disjoint 40-period outer test blocks; each outer fold selects weights
         // using three older, non-overlapping 20-period inner validation blocks.
-        val outerFolds = 5
-        val outerBlock = 40
-        val innerFolds = 3
-        val innerBlock = 20
-        val minimumOlderTraining = 100
-        val requiredPeriods = outerFolds * outerBlock + innerFolds * innerBlock + minimumOlderTraining
+        val outerFolds = NestedWalkForwardPolicy.OUTER_FOLDS
+        val outerBlock = NestedWalkForwardPolicy.OUTER_BLOCK
+        val innerFolds = NestedWalkForwardPolicy.INNER_FOLDS
+        val innerBlock = NestedWalkForwardPolicy.INNER_BLOCK
+        val minimumOlderTraining = NestedWalkForwardPolicy.MIN_OLDER_TRAINING
+        val requiredPeriods = NestedWalkForwardPolicy.MIN_HISTORY_DRAWS
         if (history.size < requiredPeriods || !baseConfig.isValid()) {
             return@withContext OptimizationResult(
                 originalWeights = baseConfig,
