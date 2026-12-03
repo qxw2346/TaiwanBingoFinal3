@@ -31,9 +31,9 @@ class BingoDataFetcher {
 
     // Bounded network waits prevent one slow provider from holding the live refresh indefinitely.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetchAndVerify(fullBackfill: Boolean = false): FetchResult =
@@ -42,15 +42,23 @@ class BingoDataFetcher {
                 val daysToFetch = if (fullBackfill) 5 else 1
 
                 // Only the two validated sources are active; fetch concurrently.
+                // Both providers start together. Short HTTP timeouts keep a slow
+                // secondary page from delaying the foreground latest-draw refresh.
                 val officialDeferred = async(Dispatchers.IO) {
-                    fetchFromTaiwanLotteryApi(daysToFetch, fullBackfill)
+                    val startedAt = System.nanoTime()
+                    val rows = fetchFromTaiwanLotteryApi(daysToFetch, fullBackfill)
+                    rows to TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
                 }
-                val historyDeferred = async(Dispatchers.IO) { fetchFromTimetable() }
+                val historyDeferred = async(Dispatchers.IO) {
+                    val startedAt = System.nanoTime()
+                    val rows = fetchFromTimetable()
+                    rows to TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+                }
 
-                val listOfficial = officialDeferred.await()
-                    .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-                val listHistory = historyDeferred.await()
-                    .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                val (officialRows, officialMs) = officialDeferred.await()
+                val (historyRows, historyMs) = historyDeferred.await()
+                val listOfficial = officialRows.sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                val listHistory = historyRows.sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
 
                 val sources = listOf(
                     "台彩官方 API" to listOfficial,
@@ -94,8 +102,10 @@ class BingoDataFetcher {
                     val mark = if (row == null) "未取得"
                     else if (row.numbers.toSet() == newest.numbers.toSet()) "一致"
                     else "不一致"
+                    val latency = if (pair.first == "台彩官方 API") officialMs else historyMs
                     pair.first + "：" + mark + "（" + rows.size +
-                        " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") + "）"
+                        " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") +
+                        "；耗時 " + latency + "ms）"
                 }
 
                 FetchResult(
@@ -160,6 +170,8 @@ class BingoDataFetcher {
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
                 .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache, no-store, max-age=0")
+                .header("Pragma", "no-cache")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return false
@@ -235,7 +247,7 @@ class BingoDataFetcher {
         return try {
             val doc = Jsoup.connect(url)
                 .userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                .timeout(4500)
+                .timeout(2500)
                 .get()
             val pageText = doc.body().text()
             val marker = Regex("(?:期別\\s*[:：]?\\s*|No\\.\\s*)(\\d{9})")
