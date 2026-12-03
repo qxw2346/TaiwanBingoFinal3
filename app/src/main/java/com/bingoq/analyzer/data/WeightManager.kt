@@ -3,6 +3,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
 import com.bingoq.analyzer.algorithm.BingoAnalyzerEngine
+import com.bingoq.analyzer.algorithm.NestedWalkForwardPolicy
 import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.OptimizationResult
 import com.bingoq.analyzer.model.WeightConfig
@@ -260,11 +261,13 @@ class WeightManager(context: Context) {
         val meanGain20 = outerTop20Gains.average()
         val ciLow = movingBlockBootstrapLowerBound(pairedTop3, 2000)
         val winningFolds = outerTop3Gains.count { it > 0.0 }
-        val approved = winningFolds >= 4 &&
-            meanGain3 > 0.0 &&
-            ciLow > 0.0 &&
-            meanGain10 >= -0.10 &&
-            meanGain20 >= -0.15
+        val approved = NestedWalkForwardPolicy.promotionApproved(
+            outerFoldTop3Gains = outerTop3Gains,
+            pooledTop3Gain = meanGain3,
+            pairedTop3CiLow = ciLow,
+            pooledTop10Gain = meanGain10,
+            pooledTop20Gain = meanGain20
+        )
         val reason = when {
             winningFolds < 4 -> "未通過：Top3 僅在 ${winningFolds}/5 個外層區段勝出（至少 4/5）"
             meanGain3 <= 0.0 -> "未通過：外層配對 Top3 平均增益未大於 0"
