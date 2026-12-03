@@ -543,7 +543,7 @@ class MainActivity : AppCompatActivity() {
                         val officialLine = result.sourceSummary.lineSequence().firstOrNull().orEmpty()
                         if (officialLine.startsWith("台彩官方 API：") && officialLine.contains("一致")) {
                             provisionalOfficialDraws = result.draws
-                            sourceSummary += "\\n速報暫用：台彩官方 API 有新期資料，但尚未取得雙源核對；不寫入正式歷史、不結算、不建立預測稽核紀錄"
+                            sourceSummary += "\n速報暫用：台彩官方 API 有新期資料，但尚未取得雙源核對；不寫入正式歷史、不結算、不建立預測稽核紀錄"
                         }
                         syncErrorMsg = if (provisionalOfficialDraws.isNotEmpty()) {
                             "已顯示官方單源速報；待第二來源核對後才正式入庫及結算"
