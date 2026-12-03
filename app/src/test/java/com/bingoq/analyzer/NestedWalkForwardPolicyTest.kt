@@ -46,6 +46,7 @@ class NestedWalkForwardPolicyTest {
                 outerFoldTop3Gains = listOf(0.02, 0.01, 0.03, -0.01, 0.02),
                 pooledTop3Gain = 0.014,
                 pairedTop3CiLow = 0.002,
+                pooledTop5Gain = 0.0,
                 pooledTop10Gain = 0.0,
                 pooledTop20Gain = 0.0
             )
@@ -64,6 +65,7 @@ class NestedWalkForwardPolicyTest {
                 outerFoldTop3Gains = listOf(0.02, 0.01, 0.03, -0.01, 0.02),
                 pooledTop3Gain = 0.014,
                 pairedTop3CiLow = 0.0,
+                pooledTop5Gain = 0.0,
                 pooledTop10Gain = 0.0,
                 pooledTop20Gain = 0.0
             )
@@ -75,12 +77,12 @@ class NestedWalkForwardPolicyTest {
         val gains = listOf(0.02, 0.01, 0.03, -0.01, 0.02)
         assertFalse(
             NestedWalkForwardPolicy.promotionApproved(
-                gains, 0.014, 0.002, -0.11, 0.0
+                gains, 0.014, 0.002, 0.0, -0.11, 0.0
             )
         )
         assertFalse(
             NestedWalkForwardPolicy.promotionApproved(
-                gains, 0.014, 0.002, 0.0, -0.16
+                gains, 0.014, 0.002, 0.0, 0.0, -0.16
             )
         )
     }
@@ -89,13 +91,13 @@ class NestedWalkForwardPolicyTest {
     fun promotionRejectsWrongFoldCountAndNonFiniteEvidence() {
         assertFalse(
             NestedWalkForwardPolicy.promotionApproved(
-                listOf(0.1, 0.2, 0.3, 0.4), 0.2, 0.1, 0.0, 0.0
+                listOf(0.1, 0.2, 0.3, 0.4), 0.2, 0.1, 0.0, 0.0, 0.0
             )
         )
         assertFalse(
             NestedWalkForwardPolicy.promotionApproved(
                 listOf(0.1, 0.2, 0.3, 0.4, Double.NaN),
-                0.2, 0.1, 0.0, 0.0
+                0.2, 0.1, 0.0, 0.0, 0.0
             )
         )
     }
