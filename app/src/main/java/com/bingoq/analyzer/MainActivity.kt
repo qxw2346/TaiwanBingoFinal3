@@ -408,7 +408,17 @@ class MainActivity : AppCompatActivity() {
         analysisJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val cachedDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = if (provisionalOfficialDraws.isNotEmpty()) {
+                    // Prefer the official candidate for a duplicate period, but keep
+                    // the provisional merge in memory only; Room remains unchanged.
+                    (provisionalOfficialDraws + cachedDraws)
+                        .distinctBy { it.drawNo }
+                        .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                        .take(ANALYSIS_WINDOW_LIMIT)
+                } else {
+                    cachedDraws
+                }
                 val totalStoredCount = dao.getDrawCount()
                 // Cached history is not fresh cross-source evidence; settlement is allowed
                 // only in the successful network-sync path below.
@@ -524,6 +534,7 @@ class MainActivity : AppCompatActivity() {
                 var networkStatus = BingoDataFetcher.Status.RED
                 var syncErrorMsg: String? = null
                 var sourceSummary = "資料來源：尚未取得"
+                var provisionalOfficialDraws = emptyList<com.bingoq.analyzer.model.BingoDraw>()
                 try {
                     val result = fetcher.fetchAndVerify(fullBackfill = false)
                     networkStatus = result.status
@@ -535,7 +546,20 @@ class MainActivity : AppCompatActivity() {
                         val settledCount = PredictionAuditStore(applicationContext).settleAvailable(verifiedForSettlement)
                         if (settledCount > 0) android.util.Log.i("BingoAudit", "Sync settled $settledCount verified prediction(s)")
                     } else if (result.status == BingoDataFetcher.Status.YELLOW) {
-                        syncErrorMsg = "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
+                        // A well-formed newest result from the official API may be shown
+                        // provisionally while the secondary history site is behind.
+                        // It is never persisted, settled, or entered into the audit ledger
+                        // until independent-source verification returns GREEN.
+                        val officialLine = result.sourceSummary.lineSequence().firstOrNull().orEmpty()
+                        if (officialLine.startsWith("台彩官方 API：") && officialLine.contains("一致")) {
+                            provisionalOfficialDraws = result.draws
+                            sourceSummary += "\\n速報暫用：台彩官方 API 有新期資料，但尚未取得雙源核對；不寫入正式歷史、不結算、不建立預測稽核紀錄"
+                        }
+                        syncErrorMsg = if (provisionalOfficialDraws.isNotEmpty()) {
+                            "已顯示官方單源速報；待第二來源核對後才正式入庫及結算"
+                        } else {
+                            "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
+                        }
                     } else {
                         syncErrorMsg = "無法連線或資料來源衝突 (RED 燈號，已拒絕寫入)"
                     }
