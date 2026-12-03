@@ -120,7 +120,6 @@ object BingoAnalyzerEngine {
                 }
             }
         }
-        val markovConfidence = minOf(1.0, markovDepth / 100.0)
         val coMatrix = Array(TOTAL_BALLS + 1) { IntArray(TOTAL_BALLS + 1) }
         val coFreq = IntArray(TOTAL_BALLS + 1)
         val coDepth = minOf(400, totalDraws)
@@ -241,7 +240,9 @@ object BingoAnalyzerEngine {
                 }
             }
             val rawMarkov = if (validLastCount > 0) markovSum / validLastCount else 0.0125
-            rawMatrix[n][6] = markovConfidence * rawMarkov + (1.0 - markovConfidence) * 0.0125
+            // Beta(1,3) smoothing above already shrinks sparse rows toward 0.25.
+            // Do not shrink again toward 1/80: that is not the marginal hit probability.
+            rawMatrix[n][6] = rawMarkov
             var liftSum = 0.0
             var eligibleAnchorCount = 0
             val pN = (coFreq[n] + 4.0 * 0.25) / (coDepth + 4.0)
