@@ -77,4 +77,26 @@ class BingoAnalyzerTest {
         assertEquals(expected.take(10), recommendation.top10)
         assertEquals(expected.take(20), recommendation.top20)
     }
+
+    @Test
+    fun markovBinarySmoothingUsesTwentyOfEightyPrior() {
+        assertEquals(0.25, BingoAnalyzerEngine.markovProbability(0, 0), 1e-12)
+        assertEquals(0.25, BingoAnalyzerEngine.markovProbability(25, 100), 1e-12)
+        assertEquals(0.50, BingoAnalyzerEngine.markovProbability(1, 2), 1e-12)
+        assertEquals(1.0, BingoAnalyzerEngine.markovProbability(10, 9 + 1), 1e-12)
+    }
+
+    @Test
+    fun markovBinarySmoothingRejectsImpossibleCounts() {
+        try {
+            BingoAnalyzerEngine.markovProbability(2, 1)
+            fail("hitCount 不可大於 transitionTrials")
+        } catch (_: IllegalArgumentException) { }
+
+        try {
+            BingoAnalyzerEngine.markovProbability(0, -1)
+            fail("transitionTrials 不可為負數")
+        } catch (_: IllegalArgumentException) { }
+    }
+
 }
