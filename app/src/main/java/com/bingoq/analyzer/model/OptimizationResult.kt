@@ -26,6 +26,7 @@ data class OptimizationResult(
     val bestOosTop10Hit: Double = 0.0,
     val bestOosTop20Hit: Double = 0.0,
     val randomBaselineTop3: Double = 0.75,
+    val randomBaselineTop5: Double = 1.25,
     val randomBaselineTop10: Double = 2.50,
     val randomBaselineTop20: Double = 5.00,
     val nestedFolds: Int = 0,
