@@ -100,6 +100,7 @@ class BingoDataFetcher {
                 // A period is verified only when the official API and at least one
                 // third-party provider contain the same 20 unique numbers. Any observed
                 // disagreement from a provider blocks that period instead of majority-voting.
+                val conflictDrawNos = mutableSetOf<String>()
                 val verifiedDrawNos = listOfficial.take(10).mapNotNull { officialDraw ->
                     val corroborators = sources.drop(1).mapNotNull { source ->
                         source.rows.firstOrNull { it.drawNo == officialDraw.drawNo }
@@ -111,6 +112,7 @@ class BingoDataFetcher {
                         draw.numbers.size != 20 || draw.numbers.toSet() != canonical
                     }
                     if (hasConflict) {
+                        conflictDrawNos.add(officialDraw.drawNo)
                         val detail = allObserved.joinToString("；") { (name, draw) ->
                             name + "=" + draw.numbers.sorted().joinToString(",")
                         }
@@ -140,7 +142,11 @@ class BingoDataFetcher {
                 // third-party rows for provisional analysis only; verifiedDrawNos stays empty.
                 val storageRows = if (listOfficial.isNotEmpty()) listOfficial else primary
                 FetchResult(
-                    if (latestVerified) Status.GREEN else Status.YELLOW,
+                    when {
+                        newest.drawNo in conflictDrawNos -> Status.RED
+                        latestVerified -> Status.GREEN
+                        else -> Status.YELLOW
+                    },
                     storageRows.take(1000),
                     sourceSummary,
                     verifiedDrawNos
