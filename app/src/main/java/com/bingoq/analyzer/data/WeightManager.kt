@@ -266,7 +266,8 @@ class WeightManager(context: Context) {
         val meanGain5 = outerTop5Gains.average()
         val meanGain10 = outerTop10Gains.average()
         val meanGain20 = outerTop20Gains.average()
-        val ciLow = movingBlockBootstrapLowerBound(pairedTop3, 2000)
+        val pairedCi = movingBlockBootstrapCi(pairedTop3, 2000)
+        val ciLow = pairedCi.first
         val winningFolds = outerTop3Gains.count { it > 0.0 }
         val approved = NestedWalkForwardPolicy.promotionApproved(
             outerFoldTop3Gains = outerTop3Gains,
@@ -314,16 +315,16 @@ class WeightManager(context: Context) {
             winningFolds = winningFolds,
             pairedTop3Gain = meanGain3,
             pairedTop3CiLow = ciLow,
-            pairedTop3CiHigh = movingBlockBootstrapUpperBound(pairedTop3, 2000),
+            pairedTop3CiHigh = pairedCi.second,
             promotionApproved = approved,
             promotionReason = reason,
             outerFoldTop3Gains = outerTop3Gains
         )
     }
 
-    private fun movingBlockBootstrapLowerBound(values: List<Int>, replicates: Int): Double {
-        if (values.isEmpty()) return Double.NEGATIVE_INFINITY
-        if (values.size == 1) return values.average()
+    private fun movingBlockBootstrapCi(values: List<Int>, replicates: Int): Pair<Double, Double> {
+        if (values.isEmpty()) return Double.NEGATIVE_INFINITY to Double.POSITIVE_INFINITY
+        if (values.size == 1) return values.average() to values.average()
         val n = values.size
         val blockLength = kotlin.math.sqrt(n.toDouble()).toInt().coerceIn(1, n)
         val rng = kotlin.random.Random(20261204L + n * 37L + values.sum())
@@ -340,28 +341,8 @@ class WeightManager(context: Context) {
             means[r] = total / n
         }
         means.sort()
-        return means[((replicates - 1) * 0.025).toInt()]
-    }
-
-    private fun movingBlockBootstrapUpperBound(values: List<Int>, replicates: Int): Double {
-        if (values.isEmpty()) return Double.POSITIVE_INFINITY
-        if (values.size == 1) return values.average()
-        val n = values.size
-        val blockLength = kotlin.math.sqrt(n.toDouble()).toInt().coerceIn(1, n)
-        val rng = kotlin.random.Random(20261205L + n * 37L + values.sum())
-        val means = DoubleArray(replicates)
-        repeat(replicates) { r ->
-            var total = 0.0
-            var sampled = 0
-            while (sampled < n) {
-                val blockStart = rng.nextInt(0, n - blockLength + 1)
-                val take = minOf(blockLength, n - sampled)
-                for (j in 0 until take) total += values[blockStart + j]
-                sampled += take
-            }
-            means[r] = total / n
-        }
-        means.sort()
-        return means[((replicates - 1) * 0.975).toInt()]
+        val lowIndex = ((replicates - 1) * 0.025).toInt()
+        val highIndex = ((replicates - 1) * 0.975).toInt()
+        return means[lowIndex] to means[highIndex]
     }
 }
