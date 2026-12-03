@@ -19,7 +19,6 @@ import com.bingoq.analyzer.algorithm.RecommendationEngine
 import com.bingoq.analyzer.data.BingoDatabase
 import com.bingoq.analyzer.data.WeightManager
 import com.bingoq.analyzer.databinding.ActivityMainBinding
-import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.HitRateRecommendation
 import com.bingoq.analyzer.model.OptimizationResult
 import com.bingoq.analyzer.model.WeightConfig
@@ -27,6 +26,7 @@ import com.bingoq.analyzer.network.BingoDataFetcher
 import com.bingoq.analyzer.util.BingoCountdownManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var analysisJob: Job? = null
     private var optimizationJob: Job? = null
     private var backfillJob: Job? = null
+    private var liveDrawPollingJob: Job? = null
     private var activeTasksCount: Int = 0
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,24 +72,6 @@ class MainActivity : AppCompatActivity() {
             android.util.Log.e("BingoStartup", "MainActivity startup failed", error)
             showStartupDiagnostic(error)
         }
-    }
-
-    /**
-     * Keep legacy or malformed rows out of the scorer without deleting user data.
-     * Room storage remains untouched; only valid 20-of-80 draws enter analysis.
-     */
-    private fun sanitizeHistoryForAnalysis(draws: List<BingoDraw>): List<BingoDraw> {
-        val seenPeriods = HashSet<String>()
-        return draws.asSequence()
-            .filter { draw ->
-                draw.drawNo.toLongOrNull() != null &&
-                    draw.numbers.size == 20 &&
-                    draw.numbers.all { it in 1..80 } &&
-                    draw.numbers.toSet().size == 20 &&
-                    seenPeriods.add(draw.drawNo)
-            }
-            .sortedByDescending { it.drawNo.toLong() }
-            .toList()
     }
 
     private fun showStartupDiagnostic(error: Throwable) {
@@ -231,7 +214,7 @@ class MainActivity : AppCompatActivity() {
             },
             onDrawTimeReached = {
                 Toast.makeText(this, "開獎時刻已到，自動同步最新開獎號碼...", Toast.LENGTH_SHORT).show()
-                loadDataAndAnalyze()
+                startLiveDrawRefreshPolling()
             }
         )
     }
@@ -252,6 +235,7 @@ class MainActivity : AppCompatActivity() {
         analysisJob?.cancel()
         optimizationJob?.cancel()
         backfillJob?.cancel()
+        liveDrawPollingJob?.cancel()
     }
     private fun initListeners() {
         binding.btnToggleLock.setOnClickListener {
@@ -310,7 +294,7 @@ class MainActivity : AppCompatActivity() {
             optimizationJob = lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                    val history = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
+                    val history = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
                     val optResult = weightManager.optimizeFromHistory(history, baseConfigSnapshot)
                     withContext(Dispatchers.Main) {
                         decrementTask()
@@ -355,11 +339,11 @@ class MainActivity : AppCompatActivity() {
                     val target = cutoff.toLongOrNull()?.plus(1L)?.toString() ?: "未知"
                     appendLine("預測目標期：" + target + " 期")
                     appendLine("參考截止期：" + cutoff + " 期")
-                    appendLine("🔥 Top 5 核心: " + rec.top5.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
+                    appendLine("🔥 Top 3 核心: " + rec.top3.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("⚡ Top 10 黃金: " + rec.top10.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
                     appendLine("📋 Top 20 對標: " + rec.top20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) })
-                    appendLine("近30期歷史回溯平均（非未來保證）: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top20Avg) + "/5.00]")
-                    appendLine("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
+                    appendLine("近30期歷史回溯平均（非未來保證）: Top3[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate30.top20Avg) + "/5.00]")
+                    appendLine("近" + rec.avgHitRate200.periods + "期歷史回溯平均: Top3[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", rec.avgHitRate200.top20Avg) + "/5.00]；尚未證實預測優勢")
                     rec.auditTop20?.let { audit ->
                         append("Top20 區塊 Bootstrap 95% CI: [" + String.format(Locale.TAIWAN, "%.3f", audit.meanCiLow) +
                             ", " + String.format(Locale.TAIWAN, "%.3f", audit.meanCiHigh) + "]")
@@ -377,19 +361,19 @@ class MainActivity : AppCompatActivity() {
             appendLine("(訓練: " + res.trainPeriods + " 期 | 驗證: " + res.valPeriods + " 期 | 獨立 OOS: " + res.oosPeriods + " 期)")
             appendLine()
             appendLine("【原基準權重表現】:")
-            appendLine("• Top 5 : " + String.format(Locale.TAIWAN, "%.2f", res.originalTop5Hit) + " 顆 (隨機基準 1.25)")
+            appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.originalTop3Hit) + " 顆 (隨機基準 0.75)")
             appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.originalTop10Hit) + " 顆 (隨機基準 2.50)")
             appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.originalTop20Hit) + " 顆 (訓練+驗證集；隨機基準 5.00)")
             appendLine()
             appendLine("【最佳化權重表現】:")
-            appendLine("• Top 5 : " + String.format(Locale.TAIWAN, "%.2f", res.bestTop5Hit) + " 顆")
+            appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.bestTop3Hit) + " 顆")
             appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop10Hit) + " 顆")
             appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop20Hit) + " 顆 (訓練+驗證集；不是最終盲測)")
             appendLine()
             appendLine("【最新獨立 OOS 盲測比較】")
-            appendLine("原權重 Top5/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.originalOosTop5Hit, res.originalOosTop10Hit, res.originalOosTop20Hit))
-            appendLine("新權重 Top5/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop5Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
-            appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 1.25 / 2.50 / 5.00")
+            appendLine("原權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.originalOosTop3Hit, res.originalOosTop10Hit, res.originalOosTop20Hit))
+            appendLine("新權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop3Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
+            appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 0.75 / 2.50 / 5.00")
             appendLine()
             append("推薦方案: A:" + res.bestWeights.wA + " B:" + res.bestWeights.wB + " C:" + res.bestWeights.wC + " D:" + res.bestWeights.wD + " E:" + res.bestWeights.wE + " F:" + res.bestWeights.wF + " G:" + res.bestWeights.wG + " H:" + res.bestWeights.wH + " I:" + res.bestWeights.wI)
         }
@@ -423,7 +407,7 @@ class MainActivity : AppCompatActivity() {
         analysisJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
-                val analysisDraws = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
+                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
                 val totalStoredCount = dao.getDrawCount()
                 // Cached history is not fresh cross-source evidence; settlement is allowed
                 // only in the successful network-sync path below.
@@ -484,6 +468,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A draw may be published shortly after its scheduled five-minute boundary.
+     * Retry verified foreground sync for a bounded period; only GREEN results
+     * from both trusted sources can advance the displayed latest period.
+     */
+    private fun startLiveDrawRefreshPolling() {
+        liveDrawPollingJob?.cancel()
+        val baselinePeriod = currentRecommendation?.lastDrawNo?.toLongOrNull()
+        liveDrawPollingJob = lifecycleScope.launch {
+            repeat(8) { attempt ->
+                if (attempt > 0) delay(10_000L)
+                if (isFinishing || isDestroyed) return@launch
+
+                loadDataAndAnalyze()
+                analysisJob?.join()
+
+                val latestPeriod = currentRecommendation?.lastDrawNo?.toLongOrNull()
+                val advancedAndVerified = lastNetworkStatus == BingoDataFetcher.Status.GREEN &&
+                    latestPeriod != null &&
+                    (baselinePeriod == null || latestPeriod > baselinePeriod)
+                if (advancedAndVerified) {
+                    android.util.Log.i(
+                        "BingoLiveSync",
+                        "New draw " + latestPeriod + " verified after " + (attempt + 1) + " refresh attempt(s)"
+                    )
+                    return@launch
+                }
+            }
+            android.util.Log.w(
+                "BingoLiveSync",
+                "Draw not yet advanced to a verified period after bounded refresh polling"
+            )
+        }
+    }
+
     private fun loadDataAndAnalyze() {
         analysisJob?.cancel()
         val weightSnapshot = currentWeights.copy()
@@ -521,7 +540,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastNetworkStatus = networkStatus
                 lastSourceSummary = sourceSummary
-                val analysisDraws = sanitizeHistoryForAnalysis(dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT))
+                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
                 val totalStoredCount = dao.getDrawCount()
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
@@ -531,7 +550,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tvPredictionPeriod.text = "預測目標期：尚無可核實資料"
                         binding.tvSecurityBadge.text = "✕ 無資料"
                         binding.tvSecurityBadge.setTextColor(Color.parseColor("#FF4D4F"))
-                        binding.tvTop5.text = "🔥 Top 5 核心: 等待同步真實開獎..."
+                        binding.tvTop3.text = "🔥 Top 3 核心: 等待同步真實開獎..."
                         binding.tvTop10.text = "⚡ Top 10 黃金: 等待同步真實開獎..."
                         binding.tvTop20.text = "📋 Top 20 對標: 等待同步真實開獎..."
                         // If the fast latest endpoint is unavailable on first launch,
@@ -588,7 +607,7 @@ class MainActivity : AppCompatActivity() {
                     targetPeriod = target,
                     cutoffPeriod = cutoff,
                     scores = scores,
-                    top5 = recommendation.top5,
+                    top3 = recommendation.top3,
                     top10 = recommendation.top10,
                     top20 = recommendation.top20,
                     weights = currentWeights.copy(),
@@ -630,15 +649,15 @@ class MainActivity : AppCompatActivity() {
                 String.format(Locale.TAIWAN, "%.3f", audit20.meanCiHigh) + "]｜隨機基準 5.00"
         } else "\nTop20 統計區間：樣本不足"
         binding.tvHitRateStats.text =
-            "近30期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m30.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
-            "\n近" + m200.periods + "期歷史回溯平均: Top5[" + String.format(Locale.TAIWAN, "%.2f", m200.top5Avg) + "/1.25] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
+            "近30期歷史回溯平均: Top3[" + String.format(Locale.TAIWAN, "%.2f", m30.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", m30.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m30.top20Avg) + "/5.00]" +
+            "\n近" + m200.periods + "期歷史回溯平均: Top3[" + String.format(Locale.TAIWAN, "%.2f", m200.top3Avg) + "/0.75] Top10[" + String.format(Locale.TAIWAN, "%.2f", m200.top10Avg) + "/2.50] Top20[" + String.format(Locale.TAIWAN, "%.2f", m200.top20Avg) + "/5.00]" +
             auditLine + "｜" + verdict +
             "\n※歷史回溯不代表未來命中；Bootstrap 區間仍受資料品質、時間相依及樣本數限制。"
         val hitDesc = if (recommendation.lastDrawHitsTop20.isNotEmpty()) {
             recommendation.lastDrawHitsTop20.joinToString(", ") { String.format(Locale.TAIWAN, "%02d", it) }
         } else "無"
         binding.tvLastHitDetail.text = "上一期歷史前向回測（非本期預測）｜第 " + recommendation.lastDrawNo + " 期 Top20: " + recommendation.lastDrawHitsTop20.size + " 顆 [" + hitDesc + "]"
-        binding.tvTop5.text = "🔥 Top 5 核心: " + recommendation.top5.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
+        binding.tvTop3.text = "🔥 Top 3 核心: " + recommendation.top3.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop10.text = "⚡ Top 10 黃金: " + recommendation.top10.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         binding.tvTop20.text = "📋 Top 20 對標: " + recommendation.top20.joinToString(" , ") { String.format(Locale.TAIWAN, "%02d", it) }
         renderHeatmap(scores)
