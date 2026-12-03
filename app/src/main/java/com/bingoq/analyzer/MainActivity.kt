@@ -496,7 +496,7 @@ class MainActivity : AppCompatActivity() {
         liveDrawPollingJob?.cancel()
         val baselinePeriod = currentRecommendation?.lastDrawNo?.toLongOrNull()
         liveDrawPollingJob = lifecycleScope.launch {
-            repeat(13) { attempt ->
+            repeat(8) { attempt ->
                 if (attempt > 0) delay(10_000L)
                 if (isFinishing || isDestroyed) return@launch
 
