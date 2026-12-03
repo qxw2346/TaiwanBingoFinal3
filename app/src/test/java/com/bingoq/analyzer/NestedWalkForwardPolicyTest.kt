@@ -56,6 +56,7 @@ class NestedWalkForwardPolicyTest {
                 outerFoldTop3Gains = listOf(0.02, 0.01, -0.01, -0.01, 0.02),
                 pooledTop3Gain = 0.006,
                 pairedTop3CiLow = 0.001,
+                pooledTop5Gain = 0.0,
                 pooledTop10Gain = 0.0,
                 pooledTop20Gain = 0.0
             )
@@ -68,6 +69,16 @@ class NestedWalkForwardPolicyTest {
                 pooledTop5Gain = 0.0,
                 pooledTop10Gain = 0.0,
                 pooledTop20Gain = 0.0
+            )
+        )
+    }
+
+    @Test
+    fun promotionRejectsMaterialTop5Regression() {
+        assertFalse(
+            NestedWalkForwardPolicy.promotionApproved(
+                listOf(0.02, 0.01, 0.03, -0.01, 0.02),
+                0.014, 0.002, -0.09, 0.0, 0.0
             )
         )
     }
