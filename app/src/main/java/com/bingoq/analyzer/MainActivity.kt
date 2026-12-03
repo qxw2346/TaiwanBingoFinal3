@@ -26,6 +26,7 @@ import com.bingoq.analyzer.network.BingoDataFetcher
 import com.bingoq.analyzer.util.BingoCountdownManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var analysisJob: Job? = null
     private var optimizationJob: Job? = null
     private var backfillJob: Job? = null
+    private var liveDrawPollingJob: Job? = null
     private var activeTasksCount: Int = 0
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -212,7 +214,7 @@ class MainActivity : AppCompatActivity() {
             },
             onDrawTimeReached = {
                 Toast.makeText(this, "開獎時刻已到，自動同步最新開獎號碼...", Toast.LENGTH_SHORT).show()
-                loadDataAndAnalyze()
+                startLiveDrawRefreshPolling()
             }
         )
     }
@@ -233,6 +235,7 @@ class MainActivity : AppCompatActivity() {
         analysisJob?.cancel()
         optimizationJob?.cancel()
         backfillJob?.cancel()
+        liveDrawPollingJob?.cancel()
     }
     private fun initListeners() {
         binding.btnToggleLock.setOnClickListener {
@@ -462,6 +465,41 @@ class MainActivity : AppCompatActivity() {
                 if (e is CancellationException) throw e
                 android.util.Log.w("BingoBackfill", "Background history catch-up failed", e)
             }
+        }
+    }
+
+    /**
+     * A draw may be published shortly after its scheduled five-minute boundary.
+     * Retry verified foreground sync for a bounded period; only GREEN results
+     * from both trusted sources can advance the displayed latest period.
+     */
+    private fun startLiveDrawRefreshPolling() {
+        liveDrawPollingJob?.cancel()
+        val baselinePeriod = currentRecommendation?.lastDrawNo?.toLongOrNull()
+        liveDrawPollingJob = lifecycleScope.launch {
+            repeat(8) { attempt ->
+                if (attempt > 0) delay(10_000L)
+                if (isFinishing || isDestroyed) return@launch
+
+                loadDataAndAnalyze()
+                analysisJob?.join()
+
+                val latestPeriod = currentRecommendation?.lastDrawNo?.toLongOrNull()
+                val advancedAndVerified = lastNetworkStatus == BingoDataFetcher.Status.GREEN &&
+                    latestPeriod != null &&
+                    (baselinePeriod == null || latestPeriod > baselinePeriod)
+                if (advancedAndVerified) {
+                    android.util.Log.i(
+                        "BingoLiveSync",
+                        "New draw " + latestPeriod + " verified after " + (attempt + 1) + " refresh attempt(s)"
+                    )
+                    return@launch
+                }
+            }
+            android.util.Log.w(
+                "BingoLiveSync",
+                "Draw not yet advanced to a verified period after bounded refresh polling"
+            )
         }
     }
 
