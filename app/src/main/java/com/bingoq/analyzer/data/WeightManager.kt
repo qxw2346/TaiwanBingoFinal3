@@ -14,7 +14,7 @@ class WeightManager(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("bingo_weights_pref_v333", Context.MODE_PRIVATE)
     companion object {
         private const val MAX_HISTORY_SNAPSHOTS = 5
-        const val MIN_DRAWS_FOR_OPTIMIZATION = NestedWalkForwardPolicy.MIN_HISTORY_DRAWS
+        const val MIN_DRAWS_FOR_OPTIMIZATION = 360
     }
     fun getSavedWeights(): WeightConfig {
         val json = prefs.getString("saved_config_json", null)
