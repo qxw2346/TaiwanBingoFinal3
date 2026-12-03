@@ -82,7 +82,7 @@ class BingoAnalyzerTest {
     fun markovBinarySmoothingUsesTwentyOfEightyPrior() {
         assertEquals(0.25, BingoAnalyzerEngine.markovProbability(0, 0), 1e-12)
         assertEquals(0.25, BingoAnalyzerEngine.markovProbability(25, 100), 1e-12)
-        assertEquals(0.50, BingoAnalyzerEngine.markovProbability(1, 2), 1e-12)
+        assertEquals(1.0 / 3.0, BingoAnalyzerEngine.markovProbability(1, 2), 1e-12)
         assertEquals(11.0 / 14.0, BingoAnalyzerEngine.markovProbability(10, 10), 1e-12)
     }
 
