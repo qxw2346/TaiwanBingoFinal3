@@ -1,4 +1,4 @@
-﻿package com.bingoq.analyzer.model
+package com.bingoq.analyzer.model
 data class OptimizationResult(
     val originalWeights: WeightConfig,
     val bestWeights: WeightConfig,
@@ -9,19 +9,32 @@ data class OptimizationResult(
     val valPeriods: Int,
     val oosPeriods: Int,
     val originalTop3Hit: Double,
+    val originalTop5Hit: Double = 1.25,
     val originalTop10Hit: Double,
     val originalTop20Hit: Double,
     val bestTop3Hit: Double,
+    val bestTop5Hit: Double = 1.25,
     val bestTop10Hit: Double,
     val bestTop20Hit: Double,
     val oosHitRate: Double,
     val originalOosTop3Hit: Double = 0.0,
+    val originalOosTop5Hit: Double = 0.0,
     val originalOosTop10Hit: Double = 0.0,
     val originalOosTop20Hit: Double = 0.0,
     val bestOosTop3Hit: Double = 0.0,
+    val bestOosTop5Hit: Double = 0.0,
     val bestOosTop10Hit: Double = 0.0,
     val bestOosTop20Hit: Double = 0.0,
     val randomBaselineTop3: Double = 0.75,
+    val randomBaselineTop5: Double = 1.25,
     val randomBaselineTop10: Double = 2.50,
-    val randomBaselineTop20: Double = 5.00
+    val randomBaselineTop20: Double = 5.00,
+    val nestedFolds: Int = 0,
+    val winningFolds: Int = 0,
+    val pairedTop3Gain: Double = 0.0,
+    val pairedTop3CiLow: Double = 0.0,
+    val pairedTop3CiHigh: Double = 0.0,
+    val promotionApproved: Boolean = false,
+    val promotionReason: String = "尚未執行 Nested Walk-forward",
+    val outerFoldTop3Gains: List<Double> = emptyList()
 )

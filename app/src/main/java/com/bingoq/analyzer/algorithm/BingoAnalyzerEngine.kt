@@ -16,6 +16,16 @@ object BingoAnalyzerEngine {
         z = (z xor (z ushr 27)) * -7723592293110705685L
         return z xor (z ushr 31)
     }
+    /** Beta(1, 3) posterior mean for the binary event "n appears next draw | p appeared".
+     * The prior mean is 0.25, matching 20-of-80 sampling. Trials count transitions,
+     * not the 20 individual balls observed in each transition.
+     */
+    internal fun markovProbability(hitCount: Int, transitionTrials: Int): Double {
+        require(transitionTrials >= 0) { "transitionTrials must be non-negative" }
+        require(hitCount in 0..transitionTrials) { "hitCount must be within transitionTrials" }
+        return (hitCount + 1.0) / (transitionTrials + 4.0)
+    }
+
     fun computeScores(history: List<BingoDraw>, weights: WeightConfig): Map<Int, Double> {
         val normMatrix = computeNormalizedFactorMatrix(history)
         return scoreFromFactorMatrix(normMatrix, weights)
@@ -94,7 +104,7 @@ object BingoAnalyzerEngine {
             }
         }
         val markovMatrix = Array(TOTAL_BALLS + 1) { IntArray(TOTAL_BALLS + 1) }
-        val markovRowSums = IntArray(TOTAL_BALLS + 1)
+        val markovTransitionTrials = IntArray(TOTAL_BALLS + 1)
         val markovDepth = minOf(600, totalDraws - 1)
         for (i in 0 until markovDepth) {
             val currFlags = drawFlags[i]
@@ -102,15 +112,14 @@ object BingoAnalyzerEngine {
             for (p in prevNums) {
                 if (p !in 1..TOTAL_BALLS) continue
                 val row = markovMatrix[p]
+                markovTransitionTrials[p]++
                 for (c in 1..TOTAL_BALLS) {
                     if (currFlags[c]) {
                         row[c]++
-                        markovRowSums[p]++
                     }
                 }
             }
         }
-        val markovConfidence = minOf(1.0, markovDepth / 100.0)
         val coMatrix = Array(TOTAL_BALLS + 1) { IntArray(TOTAL_BALLS + 1) }
         val coFreq = IntArray(TOTAL_BALLS + 1)
         val coDepth = minOf(400, totalDraws)
@@ -225,13 +234,15 @@ object BingoAnalyzerEngine {
             var validLastCount = 0
             for (p in lastDrawNums) {
                 if (p in 1..TOTAL_BALLS) {
-                    val transProb = (markovMatrix[p][n] + 1.0) / (markovRowSums[p] + TOTAL_BALLS)
+                    val transProb = markovProbability(markovMatrix[p][n], markovTransitionTrials[p])
                     markovSum += transProb
                     validLastCount++
                 }
             }
             val rawMarkov = if (validLastCount > 0) markovSum / validLastCount else 0.0125
-            rawMatrix[n][6] = markovConfidence * rawMarkov + (1.0 - markovConfidence) * 0.0125
+            // Beta(1,3) smoothing above already shrinks sparse rows toward 0.25.
+            // Do not shrink again toward 1/80: that is not the marginal hit probability.
+            rawMatrix[n][6] = rawMarkov
             var liftSum = 0.0
             var eligibleAnchorCount = 0
             val pN = (coFreq[n] + 4.0 * 0.25) / (coDepth + 4.0)

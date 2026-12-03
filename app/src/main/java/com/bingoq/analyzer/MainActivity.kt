@@ -358,44 +358,44 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showOptimizationDialog(res: OptimizationResult) {
         val msg = buildString {
-            appendLine("【回測期數】: 總測試 " + res.totalTestPeriods + " 期")
-            appendLine("(訓練: " + res.trainPeriods + " 期 | 驗證: " + res.valPeriods + " 期 | 獨立 OOS: " + res.oosPeriods + " 期)")
+            appendLine("【Nested Walk-forward 外層盲測】")
+            appendLine("外層區段：${res.nestedFolds} 段 × 40 期｜總計 ${res.totalTestPeriods} 期")
+            appendLine("內層驗證：每段 3 × 20 期；每個驗證區段至少保留 100 期更舊訓練資料")
+            appendLine("Top3 勝出區段：${res.winningFolds}/${res.nestedFolds}")
+            appendLine("Top3 配對平均增益：${String.format(Locale.TAIWAN, "%.3f", res.pairedTop3Gain)} 顆/期")
+            appendLine("Top3 配對區塊 Bootstrap 95% CI：[${String.format(Locale.TAIWAN, "%.3f", res.pairedTop3CiLow)}, ${String.format(Locale.TAIWAN, "%.3f", res.pairedTop3CiHigh)}]")
+            appendLine("各外層區段 Top3 增益：${res.outerFoldTop3Gains.joinToString(", ") { String.format(Locale.TAIWAN, "%+.3f", it) }}")
             appendLine()
-            appendLine("【原基準權重表現】:")
-            appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.originalTop3Hit) + " 顆 (隨機基準 0.75)")
-            appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.originalTop10Hit) + " 顆 (隨機基準 2.50)")
-            appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.originalTop20Hit) + " 顆 (訓練+驗證集；隨機基準 5.00)")
+            appendLine("【基準權重外層平均】Top3/5/10/20：${String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f / %.2f", res.originalTop3Hit, res.originalTop5Hit, res.originalTop10Hit, res.originalTop20Hit)}")
+            appendLine("【候選流程外層平均】Top3/5/10/20：${String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f / %.2f", res.bestTop3Hit, res.bestTop5Hit, res.bestTop10Hit, res.bestTop20Hit)}")
+            appendLine("隨機基準：Top3 0.75｜Top5 1.25｜Top10 2.50｜Top20 5.00")
             appendLine()
-            appendLine("【最佳化權重表現】:")
-            appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.bestTop3Hit) + " 顆")
-            appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop10Hit) + " 顆")
-            appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop20Hit) + " 顆 (訓練+驗證集；不是最終盲測)")
-            appendLine()
-            appendLine("【最新獨立 OOS 盲測比較】")
-            appendLine("原權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.originalOosTop3Hit, res.originalOosTop10Hit, res.originalOosTop20Hit))
-            appendLine("新權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop3Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
-            appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 0.75 / 2.50 / 5.00")
-            appendLine()
-            append("推薦方案: A:" + res.bestWeights.wA + " B:" + res.bestWeights.wB + " C:" + res.bestWeights.wC + " D:" + res.bestWeights.wD + " E:" + res.bestWeights.wE + " F:" + res.bestWeights.wF + " G:" + res.bestWeights.wG + " H:" + res.bestWeights.wH + " I:" + res.bestWeights.wI)
+            appendLine("【升級審核】")
+            appendLine(res.promotionReason)
+            if (res.promotionApproved) {
+                appendLine()
+                append("建議權重：A:${res.bestWeights.wA} B:${res.bestWeights.wB} C:${res.bestWeights.wC} D:${res.bestWeights.wD} E:${res.bestWeights.wE} F:${res.bestWeights.wF} G:${res.bestWeights.wG} H:${res.bestWeights.wH} I:${res.bestWeights.wI}")
+            } else {
+                appendLine()
+                append("目前維持基準權重，不會套用未通過的候選權重。")
+            }
         }
         AlertDialog.Builder(this)
-            .setTitle("🤖 歷史前向尋優結果")
+            .setTitle(if (res.promotionApproved) "🤖 Nested Walk-forward 通過" else "🔒 Nested Walk-forward 未通過")
             .setMessage(msg)
-            .setPositiveButton("套用最佳化權重") { _, _ ->
+            .setPositiveButton(if (res.promotionApproved) "套用通過審核的權重" else "維持目前權重") { _, _ ->
+                if (!res.promotionApproved) return@setPositiveButton
                 if (currentWeights.version != res.baseConfigVersion || currentWeights.updatedAt != res.baseConfigUpdatedAt) {
                     AlertDialog.Builder(this)
                         .setTitle("權重版本衝突警告")
-                        .setMessage("在最佳化測算期間，您已修改過權重設定 (目前為 v" + currentWeights.version + ")。\n若強制套用，將會覆蓋剛才的修改。是否仍要覆蓋套用？")
-                        .setPositiveButton("確認覆蓋") { _, _ ->
-                            applyAndSaveWeights(res.bestWeights, "最佳化權重")
-                        }
-                        .setNegativeButton("保留當前權重", null)
+                        .setMessage("測算期間權重已變更（目前 v${currentWeights.version}），為避免覆蓋新設定，請重新執行測算。")
+                        .setPositiveButton("了解", null)
                         .show()
                 } else {
-                    applyAndSaveWeights(res.bestWeights, "最佳化權重")
+                    applyAndSaveWeights(res.bestWeights, "Nested Walk-forward 通過審核的權重")
                 }
             }
-            .setNegativeButton("保留目前權重", null)
+            .setNegativeButton("關閉", null)
             .show()
     }
     private fun recomputeFromLocalCache(
