@@ -524,8 +524,39 @@ class MainActivity : AppCompatActivity() {
                 var networkStatus = BingoDataFetcher.Status.RED
                 var syncErrorMsg: String? = null
                 var sourceSummary = "資料來源：尚未取得"
+                var provisionalOfficialDraws = emptyList<com.bingoq.analyzer.model.BingoDraw>()
                 try {
-                    val result = fetcher.fetchAndVerify(fullBackfill = false)
+                    val result = fetcher.fetchAndVerify(fullBackfill = false) { officialRows, officialMs ->
+                        // Render the official API candidate as soon as it arrives.
+                        // This is deliberately a provisional preview: no Room write,
+                        // prediction settlement, or audit record occurs in this callback.
+                        val cachedForPreview = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                        val previewDraws = (officialRows + cachedForPreview)
+                            .distinctBy { it.drawNo }
+                            .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                            .take(ANALYSIS_WINDOW_LIMIT)
+                        if (previewDraws.isNotEmpty()) {
+                            val previewScores = BingoAnalyzerEngine.computeScores(previewDraws, weightSnapshot)
+                            val previewRecommendation = RecommendationEngine.generate(previewScores, previewDraws, weightSnapshot)
+                            val previewSummary = "台彩官方 API：官方速報（未經第二來源核對；耗時 " + officialMs + "ms）" +
+                                "\n賓果歷史查詢：核對中；速報僅供暫估，不寫入正式歷史、不結算"
+                            val storedCount = dao.getDrawCount()
+                            withContext(Dispatchers.Main) {
+                                lastNetworkStatus = BingoDataFetcher.Status.YELLOW
+                                lastSourceSummary = previewSummary
+                                updateAnalysisUI(
+                                    previewScores,
+                                    previewRecommendation,
+                                    previewDraws.size,
+                                    storedCount,
+                                    BingoDataFetcher.Status.YELLOW,
+                                    "官方速報已先行顯示；第二來源核對中，尚未正式入庫或結算",
+                                    previewSummary,
+                                    allowAuditRecord = false
+                                )
+                            }
+                        }
+                    }
                     networkStatus = result.status
                     sourceSummary = result.sourceSummary
                     if (result.status == BingoDataFetcher.Status.GREEN && result.draws.isNotEmpty()) {
@@ -535,7 +566,20 @@ class MainActivity : AppCompatActivity() {
                         val settledCount = PredictionAuditStore(applicationContext).settleAvailable(verifiedForSettlement)
                         if (settledCount > 0) android.util.Log.i("BingoAudit", "Sync settled $settledCount verified prediction(s)")
                     } else if (result.status == BingoDataFetcher.Status.YELLOW) {
-                        syncErrorMsg = "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
+                        // A well-formed newest result from the official API may be shown
+                        // provisionally while the secondary history site is behind.
+                        // It is never persisted, settled, or entered into the audit ledger
+                        // until independent-source verification returns GREEN.
+                        val officialLine = result.sourceSummary.lineSequence().firstOrNull().orEmpty()
+                        if (officialLine.startsWith("台彩官方 API：") && officialLine.contains("：一致（")) {
+                            provisionalOfficialDraws = result.draws
+                            sourceSummary += "\n速報暫用：台彩官方 API 有新期資料，但尚未取得雙源核對；不寫入正式歷史、不結算、不建立預測稽核紀錄"
+                        }
+                        syncErrorMsg = if (provisionalOfficialDraws.isNotEmpty()) {
+                            "已顯示官方單源速報；待第二來源核對後才正式入庫及結算"
+                        } else {
+                            "資料尚未通過雙來源核實；本次不寫入正式歷史或預測稽核，暫時沿用本機資料"
+                        }
                     } else {
                         syncErrorMsg = "無法連線或資料來源衝突 (RED 燈號，已拒絕寫入)"
                     }
@@ -547,7 +591,17 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastNetworkStatus = networkStatus
                 lastSourceSummary = sourceSummary
-                val analysisDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val cachedDraws = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                val analysisDraws = if (provisionalOfficialDraws.isNotEmpty()) {
+                    // Prefer the official candidate for a duplicate period, but keep
+                    // the provisional merge in memory only; Room remains unchanged.
+                    (provisionalOfficialDraws + cachedDraws)
+                        .distinctBy { it.drawNo }
+                        .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                        .take(ANALYSIS_WINDOW_LIMIT)
+                } else {
+                    cachedDraws
+                }
                 val totalStoredCount = dao.getDrawCount()
                 if (analysisDraws.isEmpty()) {
                     withContext(Dispatchers.Main) {
