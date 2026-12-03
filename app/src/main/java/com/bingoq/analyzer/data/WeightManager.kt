@@ -196,7 +196,7 @@ class WeightManager(context: Context) {
         val outerTop5Gains = mutableListOf<Double>()
         val outerTop10Gains = mutableListOf<Double>()
         val outerTop20Gains = mutableListOf<Double>()
-        val pairedTop3 = mutableListOf<Double>()
+        val pairedTop3 = mutableListOf<Int>()
         var baseline3Sum = 0.0
         var baseline5Sum = 0.0
         var baseline10Sum = 0.0
@@ -281,7 +281,7 @@ class WeightManager(context: Context) {
             winningFolds < 4 -> "未通過：Top3 僅在 ${winningFolds}/5 個外層區段勝出（至少 4/5）"
             meanGain3 <= 0.0 -> "未通過：外層配對 Top3 平均增益未大於 0"
             ciLow <= 0.0 -> "未通過：Top3 配對區塊 Bootstrap 95% 信賴區間下界未大於 0"
-            meanGain5 < -0.08 || meanGain10 < -0.10 || meanGain20 < -0.15 -> "未通過：Top10/Top20 退化超過保護門檻"
+            meanGain5 < -0.08 || meanGain10 < -0.10 || meanGain20 < -0.15 -> "未通過：Top5/Top10/Top20 退化超過保護門檻"
             else -> "通過 Nested Walk-forward 升級門檻；Top3 外層區段 ${winningFolds}/5 勝出，配對區塊 Bootstrap 下界大於 0"
         }
         val promotedWeights = if (approved) newestFoldCandidate.copy(mode = "NESTED_VALIDATED") else baseConfig
