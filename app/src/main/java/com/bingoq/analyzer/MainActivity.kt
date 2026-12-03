@@ -514,7 +514,8 @@ class MainActivity : AppCompatActivity() {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
                 // Populate a validated 30-draw local starter cache before the network call.
                 // This enables immediate offline analysis without marking the cache as verified.
-                BootstrapDrawSeeder.seedIfNeeded(applicationContext, dao)
+                val seededCount = BootstrapDrawSeeder.seedIfNeeded(applicationContext, dao)
+                if (seededCount > 0) dao.pruneOldDraws(DB_RETENTION_CAP)
                 val fetcher = BingoDataFetcher()
                 // Keep the foreground refresh focused on the newest draw.
                 // Historical backfill must not delay the live-result path.
