@@ -6,14 +6,12 @@ import com.bingoq.analyzer.model.BingoDraw
 import org.json.JSONArray
 
 /**
- * Bundled, read-only bootstrap history used only when the local database has fewer
- * than 30 draws. Existing user rows are never deleted or overwritten.
+ * Bundled, read-only bootstrap history. Missing periods are added even when the
+ * local database already contains older history. Existing user rows are never overwritten.
  * Online dual-source verification remains the only path that marks data GREEN.
  */
 object BootstrapDrawSeeder {
     suspend fun seedIfNeeded(context: Context, dao: BingoDao): Int {
-        if (dao.getDrawCount() >= 30) return 0
-
         return try {
             val raw = context.assets.open("bootstrap_draws.json")
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
