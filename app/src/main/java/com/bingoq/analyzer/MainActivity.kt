@@ -17,6 +17,7 @@ import com.bingoq.analyzer.audit.PredictionAuditStore
 import com.bingoq.analyzer.algorithm.BingoAnalyzerEngine
 import com.bingoq.analyzer.algorithm.RecommendationEngine
 import com.bingoq.analyzer.data.BingoDatabase
+import com.bingoq.analyzer.data.BootstrapDrawSeeder
 import com.bingoq.analyzer.data.WeightManager
 import com.bingoq.analyzer.databinding.ActivityMainBinding
 import com.bingoq.analyzer.model.HitRateRecommendation
@@ -477,8 +478,10 @@ class MainActivity : AppCompatActivity() {
         liveDrawPollingJob?.cancel()
         val baselinePeriod = currentRecommendation?.lastDrawNo?.toLongOrNull()
         liveDrawPollingJob = lifecycleScope.launch {
-            repeat(8) { attempt ->
-                if (attempt > 0) delay(10_000L)
+            // Check more frequently after each 5-minute draw boundary.
+            // Each request is independently bounded by the fetcher's short timeouts.
+            repeat(12) { attempt ->
+                if (attempt > 0) delay(5_000L)
                 if (isFinishing || isDestroyed) return@launch
 
                 loadDataAndAnalyze()
@@ -498,7 +501,7 @@ class MainActivity : AppCompatActivity() {
             }
             android.util.Log.w(
                 "BingoLiveSync",
-                "Draw not yet advanced to a verified period after bounded refresh polling"
+                "Draw not yet advanced to a verified period after 12 bounded refresh attempts"
             )
         }
     }
@@ -511,6 +514,10 @@ class MainActivity : AppCompatActivity() {
         analysisJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
+                // Populate a validated 30-draw local starter cache before the network call.
+                // This enables immediate offline analysis without marking the cache as verified.
+                val seededCount = BootstrapDrawSeeder.seedIfNeeded(applicationContext, dao)
+                if (seededCount > 0) dao.pruneOldDraws(DB_RETENTION_CAP)
                 val fetcher = BingoDataFetcher()
                 // Keep the foreground refresh focused on the newest draw.
                 // Historical backfill must not delay the live-result path.
