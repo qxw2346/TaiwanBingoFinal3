@@ -38,17 +38,19 @@ object NestedWalkForwardPolicy {
         outerFoldTop3Gains: List<Double>,
         pooledTop3Gain: Double,
         pairedTop3CiLow: Double,
+        pooledTop5Gain: Double,
         pooledTop10Gain: Double,
         pooledTop20Gain: Double
     ): Boolean {
         if (outerFoldTop3Gains.size != OUTER_FOLDS) return false
         if (outerFoldTop3Gains.any { !it.isFinite() }) return false
         if (!pooledTop3Gain.isFinite() || !pairedTop3CiLow.isFinite() ||
-            !pooledTop10Gain.isFinite() || !pooledTop20Gain.isFinite()) return false
+            !pooledTop5Gain.isFinite() || !pooledTop10Gain.isFinite() || !pooledTop20Gain.isFinite()) return false
         val wins = outerFoldTop3Gains.count { it > 0.0 }
         return wins >= 4 &&
             pooledTop3Gain > 0.0 &&
             pairedTop3CiLow > 0.0 &&
+            pooledTop5Gain >= -0.08 &&
             pooledTop10Gain >= -0.10 &&
             pooledTop20Gain >= -0.15
     }
