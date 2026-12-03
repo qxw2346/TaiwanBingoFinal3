@@ -193,13 +193,16 @@ class WeightManager(context: Context) {
             return 0.02 * l1
         }
         val outerTop3Gains = mutableListOf<Double>()
+        val outerTop5Gains = mutableListOf<Double>()
         val outerTop10Gains = mutableListOf<Double>()
         val outerTop20Gains = mutableListOf<Double>()
         val pairedTop3 = mutableListOf<Double>()
         var baseline3Sum = 0.0
+        var baseline5Sum = 0.0
         var baseline10Sum = 0.0
         var baseline20Sum = 0.0
         var candidate3Sum = 0.0
+        var candidate5Sum = 0.0
         var candidate10Sum = 0.0
         var candidate20Sum = 0.0
         var newestFoldCandidate = baseConfig
@@ -230,12 +233,15 @@ class WeightManager(context: Context) {
             val baseline = evaluateRange(baseConfig, outerStart, outerEnd)
             val candidatePerf = evaluateRange(selected, outerStart, outerEnd)
             outerTop3Gains += candidatePerf.top3 - baseline.top3
+            outerTop5Gains += candidatePerf.top5 - baseline.top5
             outerTop10Gains += candidatePerf.top10 - baseline.top10
             outerTop20Gains += candidatePerf.top20 - baseline.top20
             baseline3Sum += baseline.top3 * outerBlock
+            baseline5Sum += baseline.top5 * outerBlock
             baseline10Sum += baseline.top10 * outerBlock
             baseline20Sum += baseline.top20 * outerBlock
             candidate3Sum += candidatePerf.top3 * outerBlock
+            candidate5Sum += candidatePerf.top5 * outerBlock
             candidate10Sum += candidatePerf.top10 * outerBlock
             candidate20Sum += candidatePerf.top20 * outerBlock
 
@@ -257,6 +263,7 @@ class WeightManager(context: Context) {
         }
 
         val meanGain3 = outerTop3Gains.average()
+        val meanGain5 = outerTop5Gains.average()
         val meanGain10 = outerTop10Gains.average()
         val meanGain20 = outerTop20Gains.average()
         val ciLow = movingBlockBootstrapLowerBound(pairedTop3, 2000)
@@ -265,6 +272,7 @@ class WeightManager(context: Context) {
             outerFoldTop3Gains = outerTop3Gains,
             pooledTop3Gain = meanGain3,
             pairedTop3CiLow = ciLow,
+            pooledTop5Gain = meanGain5,
             pooledTop10Gain = meanGain10,
             pooledTop20Gain = meanGain20
         )
@@ -272,7 +280,7 @@ class WeightManager(context: Context) {
             winningFolds < 4 -> "未通過：Top3 僅在 ${winningFolds}/5 個外層區段勝出（至少 4/5）"
             meanGain3 <= 0.0 -> "未通過：外層配對 Top3 平均增益未大於 0"
             ciLow <= 0.0 -> "未通過：Top3 配對區塊 Bootstrap 95% 信賴區間下界未大於 0"
-            meanGain10 < -0.10 || meanGain20 < -0.15 -> "未通過：Top10/Top20 退化超過保護門檻"
+            meanGain5 < -0.08 || meanGain10 < -0.10 || meanGain20 < -0.15 -> "未通過：Top10/Top20 退化超過保護門檻"
             else -> "通過 Nested Walk-forward 升級門檻；Top3 外層區段 ${winningFolds}/5 勝出，配對區塊 Bootstrap 下界大於 0"
         }
         val promotedWeights = if (approved) newestFoldCandidate.copy(mode = "NESTED_VALIDATED") else baseConfig
@@ -286,16 +294,20 @@ class WeightManager(context: Context) {
             valPeriods = innerFolds * innerBlock,
             oosPeriods = evaluatedPeriods,
             originalTop3Hit = baseline3Sum / evaluatedPeriods,
+            originalTop5Hit = baseline5Sum / evaluatedPeriods,
             originalTop10Hit = baseline10Sum / evaluatedPeriods,
             originalTop20Hit = baseline20Sum / evaluatedPeriods,
             bestTop3Hit = candidate3Sum / evaluatedPeriods,
+            bestTop5Hit = candidate5Sum / evaluatedPeriods,
             bestTop10Hit = candidate10Sum / evaluatedPeriods,
             bestTop20Hit = candidate20Sum / evaluatedPeriods,
             oosHitRate = candidate20Sum / evaluatedPeriods,
             originalOosTop3Hit = baseline3Sum / evaluatedPeriods,
+            originalOosTop5Hit = baseline5Sum / evaluatedPeriods,
             originalOosTop10Hit = baseline10Sum / evaluatedPeriods,
             originalOosTop20Hit = baseline20Sum / evaluatedPeriods,
             bestOosTop3Hit = candidate3Sum / evaluatedPeriods,
+            bestOosTop5Hit = candidate5Sum / evaluatedPeriods,
             bestOosTop10Hit = candidate10Sum / evaluatedPeriods,
             bestOosTop20Hit = candidate20Sum / evaluatedPeriods,
             nestedFolds = outerFolds,
