@@ -31,9 +31,10 @@ class BingoDataFetcher {
 
     // Bounded network waits prevent one slow provider from holding the live refresh indefinitely.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(2, TimeUnit.SECONDS)
-        .callTimeout(3, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     suspend fun fetchAndVerify(
@@ -44,87 +45,108 @@ class BingoDataFetcher {
             coroutineScope {
                 val daysToFetch = if (fullBackfill) 5 else 1
 
-                // Only the two validated sources are active; fetch concurrently.
-                // Both providers start together. Short HTTP timeouts keep a slow
-                // secondary page from delaying the foreground latest-draw refresh.
+                // Query all providers concurrently. Official API remains the storage authority;
+                // third-party pages are corroboration only and never replace official records.
+                data class SourceResult(val name: String, val rows: List<BingoDraw>, val elapsedMs: Long)
+                suspend fun timed(name: String, fetch: suspend () -> List<BingoDraw>): SourceResult {
+                    val started = System.nanoTime()
+                    val rows = try { fetch() } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        emptyList()
+                    }
+                    return SourceResult(name, rows.distinctBy { it.drawNo }
+                        .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L },
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+                }
                 val officialDeferred = async(Dispatchers.IO) {
-                    val startedAt = System.nanoTime()
-                    val rows = fetchFromTaiwanLotteryApi(daysToFetch, fullBackfill)
-                    rows to TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+                    timed("台彩官方 API") { fetchFromTaiwanLotteryApi(daysToFetch, fullBackfill) }
                 }
-                val historyDeferred = async(Dispatchers.IO) {
-                    val startedAt = System.nanoTime()
-                    val rows = fetchFromTimetable()
-                    rows to TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+                val timetableDeferred = async(Dispatchers.IO) {
+                    timed("賓果歷史查詢") { fetchHtmlDraws("https://lottery.timetable.tw/draws/bin-guo-bin-guo") }
+                }
+                val jybDeferred = async(Dispatchers.IO) {
+                    timed("台灣賓果開獎網") { fetchHtmlDraws("https://jyb.one/") }
+                }
+                val cpDeferred = async(Dispatchers.IO) {
+                    timed("彩世界開獎網") { fetchHtmlDraws("https://cms.988cp.net/history?g=BingoBingo") }
                 }
 
-                val (officialRows, officialMs) = officialDeferred.await()
-                val listOfficial = officialRows.sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-
-                // Publish a provisional official candidate immediately, before awaiting
-                // the slower secondary HTML source. The caller must keep it in memory
-                // only; this callback is not a verification or persistence boundary.
+                val official = officialDeferred.await()
+                val listOfficial = official.rows
                 if (!fullBackfill && listOfficial.isNotEmpty() && onOfficialCandidate != null) {
                     try {
-                        onOfficialCandidate.invoke(listOfficial.take(1000), officialMs)
+                        onOfficialCandidate.invoke(listOfficial.take(1000), official.elapsedMs)
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                     }
                 }
 
-                val (historyRows, historyMs) = historyDeferred.await()
-                val listHistory = historyRows.sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
-
                 val sources = listOf(
-                    "台彩官方 API" to listOfficial,
-                    "賓果歷史查詢" to listHistory
+                    official,
+                    timetableDeferred.await(),
+                    jybDeferred.await(),
+                    cpDeferred.await()
                 )
-                val primary = listOfficial.ifEmpty { listHistory }
+                val primary = listOfficial.ifEmpty {
+                    sources.drop(1).flatMap { it.rows }
+                        .distinctBy { it.drawNo }
+                        .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
+                }
                 if (primary.isEmpty()) {
-                    return@coroutineScope FetchResult(
-                        Status.RED, emptyList(),
-                        "台彩官方 API 與賓果歷史查詢均未取得有效資料"
-                    )
+                    val detail = sources.joinToString("；") { it.name + "：無有效資料" }
+                    return@coroutineScope FetchResult(Status.RED, emptyList(), detail)
                 }
 
-                // Verify overlapping recent periods. Any same-period number conflict
-                // blocks writes; only matching periods are eligible for audit settlement.
-                val verifiedDrawNos = primary.take(10).mapNotNull { target ->
-                    val samePeriod = sources.mapNotNull { (name, rows) ->
-                        rows.firstOrNull { it.drawNo == target.drawNo }?.let { name to it }
+                // A period is verified only when the official API and at least one
+                // third-party provider contain the same 20 unique numbers. Any observed
+                // disagreement from a provider blocks that period instead of majority-voting.
+                val conflictDrawNos = mutableSetOf<String>()
+                val verifiedDrawNos = listOfficial.take(10).mapNotNull { officialDraw ->
+                    val corroborators = sources.drop(1).mapNotNull { source ->
+                        source.rows.firstOrNull { it.drawNo == officialDraw.drawNo }
+                            ?.let { source.name to it }
                     }
-                    val distinctResults = samePeriod.map { it.second.numbers.toSet() }.distinct()
-                    if (samePeriod.size >= 2 && distinctResults.size > 1) {
-                        val conflict = samePeriod.joinToString("；") { pair ->
-                            pair.first + "=" + pair.second.numbers.sorted().joinToString(",")
+                    val allObserved = listOf("台彩官方 API" to officialDraw) + corroborators
+                    val canonical = officialDraw.numbers.toSet()
+                    val hasConflict = allObserved.any { (_, draw) ->
+                        draw.numbers.size != 20 || draw.numbers.toSet() != canonical
+                    }
+                    if (hasConflict) {
+                        conflictDrawNos.add(officialDraw.drawNo)
+                        val detail = allObserved.joinToString("；") { (name, draw) ->
+                            name + "=" + draw.numbers.sorted().joinToString(",")
                         }
-                        return@coroutineScope FetchResult(
-                            Status.RED, emptyList(),
-                            "期號 " + target.drawNo + " 來源衝突：" + conflict
-                        )
+                        android.util.Log.e("BingoSource", "期號 ${officialDraw.drawNo} 來源衝突：${detail}")
+                        null
+                    } else {
+                        officialDraw.drawNo.takeIf { corroborators.isNotEmpty() }
                     }
-                    target.drawNo.takeIf { samePeriod.size == 2 && distinctResults.size == 1 }
                 }.toSet()
 
                 val newest = primary.first()
                 val latestVerified = newest.drawNo in verifiedDrawNos
-                // Official history is authoritative for storage. The history-query
-                // source is used for cross-checking, never to fill missing official rows.
-                val storageRows = if (listOfficial.isNotEmpty()) listOfficial else listHistory
-                val sourceSummary = sources.joinToString("\n") { pair ->
-                    val rows = pair.second
-                    val row = rows.firstOrNull { it.drawNo == newest.drawNo }
-                    val mark = if (row == null) "未取得"
-                    else if (row.numbers.toSet() == newest.numbers.toSet()) "一致"
-                    else "不一致"
-                    val latency = if (pair.first == "台彩官方 API") officialMs else historyMs
-                    pair.first + "：" + mark + "（" + rows.size +
-                        " 期；最新 " + (rows.firstOrNull()?.drawNo ?: "--") +
-                        "；耗時 " + latency + "ms）"
-                }
+                val sourceSummary = sources.joinToString("\n") { source ->
+                    val row = source.rows.firstOrNull { it.drawNo == newest.drawNo }
+                    val mark = when {
+                        row == null -> "未取得該期"
+                        row.numbers.size != 20 -> "號碼格式錯誤"
+                        row.numbers.toSet() == newest.numbers.toSet() -> "一致"
+                        else -> "不一致"
+                    }
+                    source.name + "：" + mark + "（" + source.rows.size +
+                        " 期；最新 " + (source.rows.firstOrNull()?.drawNo ?: "--") +
+                        "；耗時 " + source.elapsedMs + "ms）"
+                } + if (listOfficial.isEmpty()) "\n官方來源未取得：第三方資料僅供暫時參考，不可正式核實" else ""
 
+                // Keep official records authoritative. If official is unavailable, return
+                // third-party rows for provisional analysis only; verifiedDrawNos stays empty.
+                val storageRows = if (listOfficial.isNotEmpty()) listOfficial else primary
                 FetchResult(
-                    if (latestVerified) Status.GREEN else Status.YELLOW,
+                    when {
+                        newest.drawNo in conflictDrawNos -> Status.RED
+                        latestVerified -> Status.GREEN
+                        else -> Status.YELLOW
+                    },
                     storageRows.take(1000),
                     sourceSummary,
                     verifiedDrawNos
@@ -258,37 +280,76 @@ class BingoDataFetcher {
     private fun fetchFromTimetable(): List<BingoDraw> =
         fetchHtmlDraws("https://lottery.timetable.tw/bin-guo-bin-guo")
 
+    /**
+     * Resilient HTML reader used for independent public result pages.
+     * It retries transient failures, strips dates/times/UI counters, and accepts
+     * a period only when exactly 20 distinct values in 1..80 can be extracted.
+     */
     private fun fetchHtmlDraws(url: String): List<BingoDraw> {
-        return try {
-            val doc = Jsoup.connect(url)
-                .userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                .timeout(2500)
-                .get()
-            val pageText = doc.body().text()
-            val marker = Regex("(?:期別\\s*[:：]?\\s*|No\\.\\s*)(\\d{9})")
-            val matches = marker.findAll(pageText).toList()
-            val results = mutableListOf<BingoDraw>()
-            for (i in matches.indices) {
-                val match = matches[i]
-                val end = if (i + 1 < matches.size) matches[i + 1].range.first else pageText.length
-                var block = pageText.substring(match.range.last + 1, end)
-                block = block.replace(Regex("20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}"), " ")
-                    .replace(Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b"), " ")
-                val numbers = Regex("\\b\\d{1,2}\\b").findAll(block)
-                    .mapNotNull { it.value.toIntOrNull() }
-                    .filter { it in 1..80 }
-                    .distinct()
-                    .take(20)
-                    .toList()
-                if (numbers.size == 20) {
-                    results.add(BingoDraw(match.groupValues[1], "", numbers))
+        repeat(2) { attempt ->
+            try {
+                val doc = Jsoup.connect(url)
+                    .userAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .header("Cache-Control", "no-cache")
+                    .timeout(8000)
+                    .maxBodySize(2 * 1024 * 1024)
+                    .get()
+                val parsed = parseThirdPartyHtml(doc)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                android.util.Log.w("BingoSource", "HTML source failed (attempt ${attempt + 1}): ${url}", e)
+            }
+            if (attempt == 0) {
+                try { Thread.sleep(300) } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return emptyList()
                 }
             }
-            results.distinctBy { it.drawNo }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            emptyList()
         }
+        return emptyList()
+    }
+
+    private fun parseThirdPartyHtml(doc: Document): List<BingoDraw> {
+        val results = mutableListOf<BingoDraw>()
+        val marker = Regex("(?:No\\.?\\s*|第\\s*|期別\\s*[:：]?\\s*|期號\\s*[:：]?\\s*)(1\\d{8})")
+        val text = doc.body()?.text().orEmpty()
+        val matches = marker.findAll(text).toList()
+        for (i in matches.indices) {
+            val match = matches[i]
+            val end = if (i + 1 < matches.size) matches[i + 1].range.first else text.length
+            var block = text.substring(match.range.last + 1, end)
+            block = block
+                .replace(Regex("20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?"), " ")
+                .replace(Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b"), " ")
+                .replace(Regex("\\b(?:20球顯示方式|80選20|每5分鐘一期|每五分鐘一期)\\b"), " ")
+            val numbers = Regex("\\b\\d{1,2}\\b").findAll(block)
+                .mapNotNull { it.value.toIntOrNull() }
+                .filter { it in 1..80 }
+                .distinct()
+                .take(20)
+                .toList()
+            if (numbers.size == 20) {
+                results.add(BingoDraw(match.groupValues[1], "", numbers))
+            }
+        }
+        // Some providers render the current draw without a textual prefix inside a table row.
+        if (results.isEmpty()) {
+            for (row in doc.select("tr, li, article")) {
+                val rowText = row.text()
+                val period = Regex("(1\\d{8})").find(rowText)?.groupValues?.get(1) ?: continue
+                val after = rowText.substringAfter(period)
+                    .replace(Regex("20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}"), " ")
+                    .replace(Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b"), " ")
+                val nums = Regex("\\b\\d{1,2}\\b").findAll(after)
+                    .mapNotNull { it.value.toIntOrNull() }
+                    .filter { it in 1..80 }.distinct().take(20).toList()
+                if (nums.size == 20) results.add(BingoDraw(period, "", nums))
+            }
+        }
+        return results.distinctBy { it.drawNo }
+            .sortedByDescending { it.drawNo.toLongOrNull() ?: 0L }
     }
 
     /**
