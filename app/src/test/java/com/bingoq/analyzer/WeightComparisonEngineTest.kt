@@ -13,7 +13,7 @@ class WeightComparisonEngineTest {
             val numbers = (0 until 20).map { offset -> ((period * 7 + offset * 13) % 80) + 1 }.distinct().take(20)
             BingoDraw(
                 drawNo = (115000000L + period).toString(),
-                drawDate = "",
+                drawTime = "",
                 numbers = numbers
             )
         }
