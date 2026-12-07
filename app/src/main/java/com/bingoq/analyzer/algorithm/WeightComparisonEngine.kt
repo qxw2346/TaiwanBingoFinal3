@@ -26,22 +26,30 @@ object WeightComparisonEngine {
     )
 
     data class Report(
-        val cutoffPeriod: String,
+        val newestTargetPeriod: String,
+        val newestTargetReferenceCutoffPeriod: String,
         val oldestTargetPeriod: String,
+        val oldestTargetReferenceCutoffPeriod: String,
         val periods: Int,
         val results: List<Metrics>
     ) {
         fun toDisplayText(): String = buildString {
             appendLine("【權重組共同盲時序回測】")
             appendLine("測試期數：最近 ${periods} 期已結算資料")
-            appendLine("最新參考截止期：${cutoffPeriod}")
-            appendLine("最舊測試目標期：${oldestTargetPeriod}")
+            appendLine("測試目標範圍：最新 ${newestTargetPeriod} 期 至 最舊 ${oldestTargetPeriod} 期")
+            appendLine("最新目標期 ${newestTargetPeriod} 的參考截止期：${newestTargetReferenceCutoffPeriod}")
+            appendLine("最舊目標期 ${oldestTargetPeriod} 的參考截止期：${oldestTargetReferenceCutoffPeriod}")
             appendLine("每個目標期只使用該期之前已開出的資料；各權重組使用完全相同的期數。")
             appendLine()
             appendLine("組別｜Top3 總命中/平均｜Top10 總命中/平均｜Top20 總命中/平均")
+            val baseline = results.firstOrNull()
             results.forEach { m ->
                 appendLine("${m.name}｜${m.totalTop3}/${fmt(m.averageTop3)}｜${m.totalTop10}/${fmt(m.averageTop10)}｜${m.totalTop20}/${fmt(m.averageTop20)}")
                 appendLine("權重 A-I：${listOf(m.weights.wA,m.weights.wB,m.weights.wC,m.weights.wD,m.weights.wE,m.weights.wF,m.weights.wG,m.weights.wH,m.weights.wI).joinToString("/")}")
+                appendLine("相對隨機期望差：Top3 ${signed(m.averageTop3 - 0.75)}｜Top10 ${signed(m.averageTop10 - 2.50)}｜Top20 ${signed(m.averageTop20 - 5.00)} 顆/期")
+                if (baseline != null && m !== baseline) {
+                    appendLine("相對第一組（${baseline.name}）差：Top3 ${signed(m.averageTop3 - baseline.averageTop3)}｜Top10 ${signed(m.averageTop10 - baseline.averageTop10)}｜Top20 ${signed(m.averageTop20 - baseline.averageTop20)} 顆/期")
+                }
             }
             appendLine()
             appendLine("隨機期望：Top3 0.75 顆/期｜Top10 2.50 顆/期｜Top20 5.00 顆/期")
@@ -49,6 +57,8 @@ object WeightComparisonEngine {
         }
 
         private fun fmt(value: Double): String = String.format(Locale.TAIWAN, "%.3f", value)
+        private fun signed(value: Double): String =
+            (if (value > 0.0) "+" else "") + fmt(value)
     }
 
     fun compare(
@@ -96,8 +106,10 @@ object WeightComparisonEngine {
             )
         }
         return Report(
-            cutoffPeriod = historyNewestFirst.first().drawNo,
+            newestTargetPeriod = historyNewestFirst.first().drawNo,
+            newestTargetReferenceCutoffPeriod = historyNewestFirst[1].drawNo,
             oldestTargetPeriod = historyNewestFirst[periods - 1].drawNo,
+            oldestTargetReferenceCutoffPeriod = historyNewestFirst[periods].drawNo,
             periods = periods,
             results = results
         )
