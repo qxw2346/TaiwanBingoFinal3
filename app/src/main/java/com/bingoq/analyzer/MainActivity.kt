@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.bingoq.analyzer.audit.PredictionAuditStore
 import com.bingoq.analyzer.algorithm.BingoAnalyzerEngine
 import com.bingoq.analyzer.algorithm.RecommendationEngine
+import com.bingoq.analyzer.algorithm.WeightComparisonEngine
 import com.bingoq.analyzer.data.BingoDatabase
 import com.bingoq.analyzer.data.BootstrapDrawSeeder
 import com.bingoq.analyzer.data.WeightManager
@@ -283,6 +284,49 @@ class MainActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("取消", null)
                 .show()
+        }
+        binding.btnCompareWeights.setOnClickListener {
+            val enteredWeights = readWeightsFromUI()
+            if (enteredWeights == null) {
+                Toast.makeText(this, "請先確認九因子權重皆為有效數字", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (optimizationJob?.isActive == true) {
+                Toast.makeText(this, "目前已有測算工作進行中，請稍候", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val currentCandidate = enteredWeights.copy(mode = "COMPARE_ONLY")
+            val candidates = listOf(
+                WeightComparisonEngine.Candidate("系統預設", WeightConfig.default()),
+                WeightComparisonEngine.Candidate("目前輸入權重", currentCandidate),
+                WeightComparisonEngine.Candidate("九因子等權重", WeightConfig(1,1,1,1,1,1,1,1,1,mode = "EQUAL_COMPARE"))
+            )
+            incrementTask()
+            optimizationJob = lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val dao = BingoDatabase.getInstance(applicationContext).bingoDao()
+                    val history = dao.getRecentDraws(ANALYSIS_WINDOW_LIMIT)
+                    val report = WeightComparisonEngine.compare(history, candidates, 50)
+                    withContext(Dispatchers.Main) {
+                        decrementTask()
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("📊 權重命中率比較")
+                            .setMessage(report.toDisplayText())
+                            .setPositiveButton("了解", null)
+                            .show()
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    withContext(Dispatchers.Main) {
+                        decrementTask()
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("權重比較未完成")
+                            .setMessage(e.message ?: "資料不足或回測資料格式錯誤")
+                            .setPositiveButton("了解", null)
+                            .show()
+                    }
+                }
+            }
         }
         binding.btnOptimizeWeights.setOnClickListener {
             if (optimizationJob?.isActive == true) {
