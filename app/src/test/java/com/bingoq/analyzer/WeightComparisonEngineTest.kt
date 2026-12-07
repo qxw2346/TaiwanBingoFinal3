@@ -31,8 +31,10 @@ class WeightComparisonEngineTest {
         val report = WeightComparisonEngine.compare(history, candidates, 50)
 
         assertEquals(50, report.periods)
-        assertEquals(history.first().drawNo, report.cutoffPeriod)
+        assertEquals(history.first().drawNo, report.newestTargetPeriod)
+        assertEquals(history[1].drawNo, report.newestTargetReferenceCutoffPeriod)
         assertEquals(history[49].drawNo, report.oldestTargetPeriod)
+        assertEquals(history[50].drawNo, report.oldestTargetReferenceCutoffPeriod)
         assertEquals(3, report.results.size)
         assertEquals(report.results[0].totalTop3, report.results[1].totalTop3)
         assertEquals(report.results[0].totalTop10, report.results[1].totalTop10)
