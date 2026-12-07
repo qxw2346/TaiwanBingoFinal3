@@ -19,7 +19,7 @@ class WeightComparisonEngineTest {
         }
 
     @Test
-    fun comparesAllWeightSetsOnSameFiftySettledTargets() {
+    fun comparesAllWeightSetsOnSameFiftySettledTargetsAndReportsPairedDifferences() {
         val history = sampleHistory(80)
         val baseline = WeightConfig.default()
         val candidates = listOf(
@@ -39,6 +39,11 @@ class WeightComparisonEngineTest {
         assertEquals(report.results[0].totalTop3, report.results[1].totalTop3)
         assertEquals(report.results[0].totalTop10, report.results[1].totalTop10)
         assertEquals(report.results[0].totalTop20, report.results[1].totalTop20)
+        assertEquals(0, report.results[1].top3WinsVsDefault)
+        assertEquals(50, report.results[1].top3TiesVsDefault)
+        assertEquals(0, report.results[1].top3LossesVsDefault)
+        assertEquals(0.0, report.results[1].pairedTop3DiffCiLow, 0.0)
+        assertEquals(0.0, report.results[1].pairedTop3DiffCiHigh, 0.0)
         assertTrue(report.results.all { it.averageTop3 in 0.0..3.0 })
         assertTrue(report.results.all { it.averageTop10 in 0.0..10.0 })
         assertTrue(report.results.all { it.averageTop20 in 0.0..20.0 })
