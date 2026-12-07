@@ -258,7 +258,7 @@ class WeightManager(context: Context) {
                             .thenBy { BingoAnalyzerEngine.tieBreakKey(history[t + 1].drawNo, it.key) }
                     ).take(3).map { it.key }
                 val actual = actuals[t]
-                pairedTop3 += candidateRanked.count { it in actual } - baselineRanked.count { it in actual }
+                pairedTop3.add(candidateRanked.count { it in actual } - baselineRanked.count { it in actual })
             }
         }
 
