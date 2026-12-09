@@ -121,7 +121,7 @@ class WeightLabActivity : AppCompatActivity() {
                 val result = payload.first
                 latestReport = result
                 status.text = "資料讀取成功｜資料庫 ${result.historyCount} 期｜測試 ${result.evaluatedPeriods} 期"
-                output.text = formatReport(result) + "\\n\\n" + payload.second
+                output.text = formatReport(result) + "\n\n" + payload.second
             } catch (e: Exception) {
                 status.text = "研究未完成"
                 output.text = "原因：${e.message ?: "未知錯誤"}\n\n請確認已同步足夠的真實開獎資料。"
@@ -224,7 +224,7 @@ class WeightLabActivity : AppCompatActivity() {
                     put("ridgeTop20Hits", ridgeTop.count { it in actual })
                     put("settledAt", System.currentTimeMillis())
                 }
-                file.appendText(settlement.toString() + "\\n")
+                file.appendText(settlement.toString() + "\n")
                 newlySettled++
             }
         }
@@ -253,7 +253,7 @@ class WeightLabActivity : AppCompatActivity() {
                 put("historyCount", report.historyCount)
                 put("evaluationPeriods", report.evaluatedPeriods)
             }
-            file.appendText(prediction.toString() + "\\n")
+            file.appendText(prediction.toString() + "\n")
         }
         val finalRows = file.takeIf { it.exists() }?.readLines().orEmpty()
         val predictionCount = finalRows.count { runCatching { JSONObject(it).optString("type") == "prediction" }.getOrDefault(false) }
