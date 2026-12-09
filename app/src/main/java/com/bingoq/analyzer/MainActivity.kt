@@ -318,6 +318,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        findViewById<android.view.View>(com.bingoq.analyzer.R.id.btnWeightLab)?.setOnClickListener {
+            startActivity(android.content.Intent(this, WeightLabActivity::class.java))
+        }
         binding.btnRefreshAll.setOnClickListener {
             loadDataAndAnalyze()
         }
