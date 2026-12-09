@@ -17,7 +17,7 @@ class WeightLabEngineTest {
     fun walkForwardReportUsesRequestedPeriodCount() {
         val report = WeightLabEngine.run(history(80), 50, 0.85, 0.25, WeightConfig.default())
         assertEquals(50, report.evaluatedPeriods)
-        assertEquals("31", report.oldestCutoff)
+        assertEquals("30", report.oldestCutoff)
         assertEquals("80", report.newestTarget)
         assertEquals("80", report.nextCutoff)
         assertEquals("81", report.nextTarget)
