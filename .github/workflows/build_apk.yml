@@ -1,4 +1,5 @@
 name: Build Android Parallel-Install APK
+# Weight Lab branch validation
 
 on:
   push:
