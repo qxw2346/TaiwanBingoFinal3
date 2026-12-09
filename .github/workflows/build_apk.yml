@@ -11,6 +11,7 @@ on:
       - release/parallel-install-no-data-loss
       - integration/top3-parallel-install-v2
       - feature/multi-source-fetch-v2
+      - feature/weight-lab-shadow
   pull_request:
     branches:
       - main
