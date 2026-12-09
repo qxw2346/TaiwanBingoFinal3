@@ -19,6 +19,9 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".WeightLabActivity"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:exported="false" />
     </application>
