@@ -4,7 +4,6 @@ import com.bingoq.analyzer.algorithm.WeightLabEngine
 import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.WeightConfig
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WeightLabEngineTest {
