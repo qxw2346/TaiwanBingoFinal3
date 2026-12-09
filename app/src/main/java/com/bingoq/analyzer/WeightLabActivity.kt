@@ -137,6 +137,10 @@ class WeightLabActivity : AppCompatActivity() {
         appendLine("最新測試目標期：${r.newestTarget}")
         appendLine("每期只使用目標期之前的資料；目標期號碼不參與該期計分。")
         appendLine()
+        appendLine("【本次權重參數（A～I，百分比）】")
+        appendLine("BASE：${fmtWeights(r.baseWeightsPct)}")
+        appendLine("EWMA：${fmtWeights(r.ewmaWeightsPct)}")
+        appendLine("L2 收縮（Ridge-style，非回歸擬合）：${fmtWeights(r.ridgeWeightsPct)}")
         appendLine("【模型比較｜每期平均命中】")
         appendLine("隨機基準：Top3 0.75｜Top10 2.50｜Top20 5.00")
         r.results.forEach { m ->
@@ -167,6 +171,11 @@ class WeightLabActivity : AppCompatActivity() {
                 "｜95% CI [${String.format(Locale.US, "%.3f", m.meanCiLow)}, ${String.format(Locale.US, "%.3f", m.meanCiHigh)}]"
         )
     }
+
+    private fun fmtWeights(values: List<Double>): String =
+        values.mapIndexed { index, value ->
+            "${'A' + index}:${String.format(Locale.US, "%.1f", value)}%"
+        }.joinToString("  ")
 
     private fun fmt(values: List<Int>): String =
         values.joinToString("、") { String.format(Locale.US, "%02d", it) }
