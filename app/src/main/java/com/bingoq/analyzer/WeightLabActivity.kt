@@ -21,6 +21,9 @@ import com.bingoq.analyzer.model.WeightConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 class WeightLabActivity : AppCompatActivity() {
@@ -102,19 +105,23 @@ class WeightLabActivity : AppCompatActivity() {
         output.text = "計算中，請稍候。"
         lifecycleScope.launch {
             try {
-                val result = withContext(Dispatchers.Default) {
+                val payload = withContext(Dispatchers.Default) {
                     val history = BingoDatabase.getInstance(applicationContext).bingoDao().getRecentDraws(1200)
-                    WeightLabEngine.run(
+                    val base = WeightManager(applicationContext).getSavedWeights()
+                    val report = WeightLabEngine.run(
                         historyNewestFirst = history,
                         requestedPeriods = periods,
                         alpha = alpha,
                         ridgeLambda = ridge,
-                        base = WeightManager(applicationContext).getSavedWeights()
+                        base = base
                     )
+                    val ledger = settleAndSaveLedger(history, report, base)
+                    report to ledger
                 }
+                val result = payload.first
                 latestReport = result
                 status.text = "資料讀取成功｜資料庫 ${result.historyCount} 期｜測試 ${result.evaluatedPeriods} 期"
-                output.text = formatReport(result)
+                output.text = formatReport(result) + "\\n\\n" + payload.second
             } catch (e: Exception) {
                 status.text = "研究未完成"
                 output.text = "原因：${e.message ?: "未知錯誤"}\n\n請確認已同步足夠的真實開獎資料。"
@@ -163,6 +170,105 @@ class WeightLabActivity : AppCompatActivity() {
 
     private fun fmt(values: List<Int>): String =
         values.joinToString("、") { String.format(Locale.US, "%02d", it) }
+
+    /**
+     * Local prospective ledger. Predictions are appended before settlement;
+     * a target is settled only after that exact drawNo exists in Room.
+     */
+    private fun settleAndSaveLedger(
+        history: List<com.bingoq.analyzer.model.BingoDraw>,
+        report: WeightLabEngine.Report,
+        base: WeightConfig
+    ): String {
+        val file = File(filesDir, "weight_lab_predictions.jsonl")
+        val rows = file.takeIf { it.exists() }?.readLines().orEmpty()
+        val settledIds = rows.mapNotNull { line ->
+            runCatching { JSONObject(line).takeIf { it.optString("type") == "settlement" }?.optString("id") }.getOrNull()
+        }.toSet()
+        val byPeriod = history.associateBy { it.drawNo }
+        var newlySettled = 0
+        rows.filter { line ->
+            runCatching { JSONObject(line).optString("type") == "prediction" }.getOrDefault(false)
+        }.forEach { line ->
+            runCatching {
+                val prediction = JSONObject(line)
+                val id = prediction.getString("id")
+                val target = prediction.getString("target")
+                val actual = byPeriod[target]?.numbers ?: return@runCatching
+                if (id in settledIds) return@runCatching
+                val baseTop = jsonNumbers(prediction.getJSONArray("baseTop20"))
+                val ewmaTop = jsonNumbers(prediction.getJSONArray("ewmaTop20"))
+                val ridgeTop = jsonNumbers(prediction.getJSONArray("ridgeTop20"))
+                val settlement = JSONObject().apply {
+                    put("type", "settlement")
+                    put("id", id)
+                    put("target", target)
+                    put("actual", JSONArray(actual))
+                    put("baseTop3Hits", baseTop.take(3).count { it in actual })
+                    put("baseTop10Hits", baseTop.take(10).count { it in actual })
+                    put("baseTop20Hits", baseTop.count { it in actual })
+                    put("ewmaTop3Hits", ewmaTop.take(3).count { it in actual })
+                    put("ewmaTop10Hits", ewmaTop.take(10).count { it in actual })
+                    put("ewmaTop20Hits", ewmaTop.count { it in actual })
+                    put("ridgeTop3Hits", ridgeTop.take(3).count { it in actual })
+                    put("ridgeTop10Hits", ridgeTop.take(10).count { it in actual })
+                    put("ridgeTop20Hits", ridgeTop.count { it in actual })
+                    put("settledAt", System.currentTimeMillis())
+                }
+                file.appendText(settlement.toString() + "\\n")
+                newlySettled++
+            }
+        }
+
+        val weightKey = listOf(base.wA, base.wB, base.wC, base.wD, base.wE, base.wF, base.wG, base.wH, base.wI).joinToString("-")
+        val id = "${report.nextCutoff}-${report.nextTarget}-${report.alpha}-${report.ridgeLambda}-${weightKey}"
+        val latestRows = file.takeIf { it.exists() }?.readLines().orEmpty()
+        val alreadySaved = latestRows.any { line ->
+            runCatching {
+                val obj = JSONObject(line)
+                obj.optString("type") == "prediction" && obj.optString("id") == id
+            }.getOrDefault(false)
+        }
+        if (!alreadySaved) {
+            val prediction = JSONObject().apply {
+                put("type", "prediction")
+                put("id", id)
+                put("cutoff", report.nextCutoff)
+                put("target", report.nextTarget)
+                put("createdAt", System.currentTimeMillis())
+                put("alpha", report.alpha)
+                put("ridgeLambda", report.ridgeLambda)
+                put("baseTop20", JSONArray(report.baseTop20))
+                put("ewmaTop20", JSONArray(report.ewmaTop20))
+                put("ridgeTop20", JSONArray(report.ridgeTop20))
+                put("historyCount", report.historyCount)
+                put("evaluationPeriods", report.evaluatedPeriods)
+            }
+            file.appendText(prediction.toString() + "\\n")
+        }
+        val finalRows = file.takeIf { it.exists() }?.readLines().orEmpty()
+        val predictionCount = finalRows.count { runCatching { JSONObject(it).optString("type") == "prediction" }.getOrDefault(false) }
+        val settlementRows = finalRows.mapNotNull { line ->
+            runCatching { JSONObject(line).takeIf { it.optString("type") == "settlement" } }.getOrNull()
+        }
+        val latestSettlement = settlementRows.lastOrNull()
+        return buildString {
+            appendLine("【前瞻預測紀錄】")
+            appendLine("已保存預測：$predictionCount 筆｜本次新增結算：$newlySettled 筆")
+            if (latestSettlement != null) {
+                appendLine("最近結算：第${latestSettlement.optString("target")}期")
+                appendLine("BASE Top3/10/20：${latestSettlement.optInt("baseTop3Hits")}/${latestSettlement.optInt("baseTop10Hits")}/${latestSettlement.optInt("baseTop20Hits")}")
+                appendLine("EWMA Top3/10/20：${latestSettlement.optInt("ewmaTop3Hits")}/${latestSettlement.optInt("ewmaTop10Hits")}/${latestSettlement.optInt("ewmaTop20Hits")}")
+                appendLine("RIDGE Top3/10/20：${latestSettlement.optInt("ridgeTop3Hits")}/${latestSettlement.optInt("ridgeTop10Hits")}/${latestSettlement.optInt("ridgeTop20Hits")}")
+            } else {
+                appendLine("尚無目標期已開獎的前瞻紀錄。")
+            }
+            appendLine("紀錄檔：weight_lab_predictions.jsonl（預測先保存，期號開出後才結算）")
+        }
+    }
+
+    private fun jsonNumbers(array: JSONArray): List<Int> =
+        (0 until array.length()).map { array.getInt(it) }
 
     private fun copyReport() {
         val report = latestReport ?: run {
