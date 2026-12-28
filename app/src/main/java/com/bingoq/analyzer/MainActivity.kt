@@ -361,7 +361,7 @@ class MainActivity : AppCompatActivity() {
     private fun showOptimizationDialog(res: OptimizationResult) {
         val msg = buildString {
             appendLine("【回測期數】: 總測試 " + res.totalTestPeriods + " 期")
-            appendLine("(訓練: " + res.trainPeriods + " 期 | 驗證: " + res.valPeriods + " 期 | 獨立 OOS: " + res.oosPeriods + " 期)")
+            appendLine("(訓練: " + res.trainPeriods + " 期 | 驗證: " + res.valPeriods + " 期 | OOS 對照放行窗口: " + res.oosPeriods + " 期)")
             appendLine()
             appendLine("【原基準權重表現】:")
             appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.originalTop3Hit) + " 顆 (隨機基準 0.75)")
@@ -371,9 +371,9 @@ class MainActivity : AppCompatActivity() {
             appendLine("【最佳化權重表現】:")
             appendLine("• Top 3 : " + String.format(Locale.TAIWAN, "%.2f", res.bestTop3Hit) + " 顆")
             appendLine("• Top 10: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop10Hit) + " 顆")
-            appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop20Hit) + " 顆 (訓練+驗證集；不是最終盲測)")
+            appendLine("• Top 20: " + String.format(Locale.TAIWAN, "%.2f", res.bestTop20Hit) + " 顆 (候選搜尋資料；非最終盲測)")
             appendLine()
-            appendLine("【最新獨立 OOS 盲測比較】")
+            appendLine("【OOS 對照放行評估（已用於門檻判斷，非獨立盲測）】")
             appendLine("原權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.originalOosTop3Hit, res.originalOosTop10Hit, res.originalOosTop20Hit))
             appendLine("新權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop3Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
             appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 0.75 / 2.50 / 5.00")
