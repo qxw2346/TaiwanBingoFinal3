@@ -406,6 +406,13 @@ class MainActivity : AppCompatActivity() {
         val builder = AlertDialog.Builder(this)
             .setTitle("🤖 歷史前向尋優結果")
             .setMessage(msg)
+            .setNeutralButton("複製對照 JSON") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText("MatchedControlReport", res.toMatchedControlJson())
+                )
+                Toast.makeText(this, "Matched Control JSON 已複製", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("關閉", null)
 
         if (res.matchedControlStatus == "PASS_MATCHED_CONTROL") {
