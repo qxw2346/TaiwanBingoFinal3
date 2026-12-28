@@ -20,7 +20,8 @@ object MatchedCalendarControlEvaluator {
     private val patterns = listOf(
         "yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd HH:mm:ss",
         "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm",
-        "yyyy-MM-dd'T'HH:mm:ss", "yyyyMMddHHmmss"
+        "yyyy-MM-dd'T'HH:mm:ss", "yyyyMMddHHmmss",
+        "yyyy-MM-dd", "yyyy/MM/dd", "yyyyMMdd"
     )
 
     private fun bucket(drawTime: String): Int? {
@@ -32,8 +33,16 @@ object MatchedCalendarControlEvaluator {
                 }
                 val date: Date = parser.parse(drawTime.trim()) ?: continue
                 val calendar = Calendar.getInstance(taipei).apply { time = date }
-                return calendar.get(Calendar.HOUR_OF_DAY) * 2 +
-                    calendar.get(Calendar.MINUTE) / 30
+                val hasTime = pattern.contains("HH") || pattern.contains("mm")
+                return if (hasTime) {
+                    calendar.get(Calendar.HOUR_OF_DAY) * 2 +
+                        calendar.get(Calendar.MINUTE) / 30
+                } else {
+                    // Official draw records may contain only the calendar date.
+                    // In that case match on weekday rather than silently making
+                    // every period-control observation fall back to Flat.
+                    100 + calendar.get(Calendar.DAY_OF_WEEK)
+                }
             } catch (_: Exception) {
                 // Try the next known timestamp representation.
             }
