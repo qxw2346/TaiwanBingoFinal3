@@ -7,12 +7,12 @@ android {
     namespace 'com.bingoq.analyzer'
     compileSdk 35
     defaultConfig {
-        applicationId "com.bingoq.analyzer"
+        applicationId "com.bingoq.matched"
         minSdk 26
         targetSdk 35
         versionCode 4
         versionName "1.2.0"
-        manifestPlaceholders = [appLabel: "賓果賓果量化分析儀"]
+        manifestPlaceholders = [appLabel: "賓果賓果 Matched 對照版"]
     }
     buildFeatures {
         dataBinding = true
@@ -22,9 +22,9 @@ android {
             // The previous installed APK was signed with an unavailable key.
             // A distinct package lets users install this build without uninstalling
             // or overwriting the existing app and its private data.
-            applicationIdSuffix ".next"
-            versionNameSuffix "-parallel"
-            manifestPlaceholders = [appLabel: "賓果賓果量化分析儀（新版並行）"]
+            
+            
+            manifestPlaceholders = [appLabel: "賓果賓果 Matched 對照版"]
         }
         release {
             minifyEnabled false
