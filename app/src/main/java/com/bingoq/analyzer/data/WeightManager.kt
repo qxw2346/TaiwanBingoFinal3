@@ -3,6 +3,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
 import com.bingoq.analyzer.algorithm.BingoAnalyzerEngine
+import com.bingoq.analyzer.algorithm.MatchedCalendarControlEvaluator
+import com.bingoq.analyzer.model.MatchedCalendarControlGate
 import com.bingoq.analyzer.model.BingoDraw
 import com.bingoq.analyzer.model.OptimizationResult
 import com.bingoq.analyzer.model.WeightConfig
@@ -143,19 +145,25 @@ class WeightManager(context: Context) {
         }
 
         fun fromRaw(values: DoubleArray): WeightConfig {
-            val sum = values.sum().coerceAtLeast(1e-12)
-            val exact = DoubleArray(9) { values[it] / sum * 100.0 }
+            val safe = values.copyOf()
+            if (baseConfig.wD == 0) safe[3] = 0.0
+            val sum = safe.sum().coerceAtLeast(1e-12)
+            val exact = DoubleArray(9) { safe[it] / sum * 100.0 }
+            if (baseConfig.wD == 0) exact[3] = 0.0
             val ints = IntArray(9) { exact[it].toInt() }
             var remainder = 100 - ints.sum()
-            val order = (0 until 9).sortedByDescending { exact[it] - ints[it] }
+            val order = (0 until 9)
+                .filterNot { baseConfig.wD == 0 && it == 3 }
+                .sortedByDescending { exact[it] - ints[it] }
             var cursor = 0
             while (remainder > 0) {
-                ints[order[cursor % 9]]++
+                ints[order[cursor % order.size]]++
                 remainder--
                 cursor++
             }
             return WeightConfig(
-                wA = ints[0], wB = ints[1], wC = ints[2], wD = ints[3],
+                wA = ints[0], wB = ints[1], wC = ints[2],
+                wD = if (baseConfig.wD == 0) 0 else ints[3],
                 wE = ints[4], wF = ints[5], wG = ints[6], wH = ints[7], wI = ints[8],
                 mode = "OPTIMIZED"
             )
@@ -163,10 +171,11 @@ class WeightManager(context: Context) {
 
         val candidates = LinkedHashMap<String, WeightConfig>()
         fun addCandidate(candidate: WeightConfig) {
-            if (!candidate.isValid()) return
-            val key = listOf(candidate.wA, candidate.wB, candidate.wC, candidate.wD,
-                candidate.wE, candidate.wF, candidate.wG, candidate.wH, candidate.wI).joinToString(":")
-            candidates[key] = candidate.copy(mode = "OPTIMIZED")
+            val safeCandidate = if (baseConfig.wD == 0) candidate.copy(wD = 0) else candidate
+            if (!safeCandidate.isValid()) return
+            val key = listOf(safeCandidate.wA, safeCandidate.wB, safeCandidate.wC, safeCandidate.wD,
+                safeCandidate.wE, safeCandidate.wF, safeCandidate.wG, safeCandidate.wH, safeCandidate.wI).joinToString(":")
+            candidates[key] = safeCandidate.copy(mode = "OPTIMIZED")
         }
         addCandidate(baseConfig)
         addCandidate(WeightConfig(11, 11, 11, 11, 11, 11, 11, 11, 12, mode = "OPTIMIZED"))
@@ -207,6 +216,7 @@ class WeightManager(context: Context) {
                 bestConfig.wD, bestConfig.wE, bestConfig.wF, bestConfig.wG,
                 bestConfig.wH, bestConfig.wI)
             for (i in 0 until 9) {
+                if (baseConfig.wD == 0 && i == 3) continue
                 for (change in listOf(-delta, delta)) {
                     val values = current.map { it.toDouble() }.toDoubleArray()
                     values[i] = (values[i] + change).coerceIn(0.0, 100.0)
@@ -222,14 +232,48 @@ class WeightManager(context: Context) {
             }
         }
 
-        // OOS is evaluated only after the candidate has been selected.
+        // The newest OOS window is used as the matched-control deployment gate.
+        // Once used for this gate it is no longer an untouched final blind-test set.
+        val matchedFolds = MatchedCalendarControlEvaluator.evaluate(
+            historyNewestFirst = history,
+            factorMatrices = periodMatrices,
+            candidateWeights = bestConfig,
+            startIndex = 0,
+            periods = oosPeriods,
+            foldCount = 5
+        )
+        val matchedGate = MatchedCalendarControlGate.evaluateMatchedCalendarGate(
+            matchedFolds,
+            minWinsRequired = 4
+        )
+        val effectiveWeights = if (matchedGate.passed) {
+            bestConfig.copy(mode = "OPTIMIZED")
+        } else {
+            baseConfig
+        }
+
         val origPerf = evaluateCached(baseConfig, oosPeriods, totalTestPeriods)
         val bestPerf = evaluateCached(bestConfig, oosPeriods, totalTestPeriods)
         val originalOosPerf = evaluateCached(baseConfig, 0, oosPeriods)
-        val oosPerf = evaluateCached(bestConfig, 0, oosPeriods)
+        val oosPerf = evaluateCached(effectiveWeights, 0, oosPeriods)
+        fun foldMean(selector: (com.bingoq.analyzer.model.MatchedControlFold) -> Double): Double {
+            val n = matchedFolds.sumOf { it.sampleCount }
+            if (n == 0) return 0.0
+            return matchedFolds.sumOf { selector(it) * it.sampleCount } / n
+        }
         OptimizationResult(
             originalWeights = baseConfig,
-            bestWeights = bestConfig.copy(mode = "OPTIMIZED"),
+            bestWeights = effectiveWeights,
+            candidateWeights = bestConfig.copy(mode = "OPTIMIZED"),
+            matchedControlStatus = matchedGate.status.name,
+            winVsFlat = matchedGate.winVsFlat,
+            winVsPeriod = matchedGate.winVsPeriod,
+            matchedControlFoldCount = matchedGate.totalFolds,
+            matchedControlFolds = matchedFolds,
+            modelScore = foldMean { it.modelScore },
+            flatBaselineScore = foldMean { it.flatBaselineScore },
+            periodBaselineScore = foldMean { it.periodBaselineScore },
+            modelMinusPeriodDelta = foldMean { it.modelMinusPeriodDelta },
             baseConfigVersion = baseConfig.version,
             baseConfigUpdatedAt = baseConfig.updatedAt,
             totalTestPeriods = totalTestPeriods,
