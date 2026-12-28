@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+      - matched-calendar-app
       - safety/in-place-upgrade-no-data-wipe
       - optimization/hit-rate-v1
       - fix/v3.3.8-fast-live-sync
@@ -46,20 +47,20 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Verify parallel package identity and APK signature
+      - name: Verify matched-control package identity and APK signature
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
           echo "$BADGING" | head -n 1
-          echo "$BADGING" | grep -F "package: name='com.bingoq.analyzer.next' versionCode='4' versionName='1.2.0-parallel'"
-          echo "$BADGING" | grep -F "application-label:'賓果賓果量化分析儀（新版並行）'"
+          echo "$BADGING" | grep -F "package: name='com.bingoq.matched' versionCode='4' versionName='1.2.0'"
+          echo "$BADGING" | grep -F "application-label:'賓果賓果 Matched 對照版'"
 
-      - name: Upload Parallel-Install APK
+      - name: Upload Matched-Control APK
         uses: actions/upload-artifact@v7
         with:
-          name: bingo-parallel-install-apk
+          name: bingo-matched-control-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           archive: false
           if-no-files-found: error
