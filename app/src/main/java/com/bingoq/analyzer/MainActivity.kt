@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private var lastNetworkStatus: BingoDataFetcher.Status = BingoDataFetcher.Status.RED
     private var lastSourceSummary: String = "資料來源：尚未取得"
     private var isUiEditingUnlocked: Boolean = false
+    private var lastMatchedControlLine: String = "對照狀態：尚未執行"
     private var analysisJob: Job? = null
     private var optimizationJob: Job? = null
     private var backfillJob: Job? = null
@@ -134,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         binding.etWeightH.setText(w.wH.toString())
         binding.etWeightI.setText(w.wI.toString())
         val dateStr = SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date(w.updatedAt))
-        binding.tvWeightMeta.text = "版本: v" + w.version + " | 模式: " + w.mode + " | 總權重: " + w.totalWeight() + " | 存檔: " + dateStr
+        binding.tvWeightMeta.text = "版本: v" + w.version + " | 模式: " + w.mode + " | 總權重: " + w.totalWeight() + " | 存檔: " + dateStr + "\n" + lastMatchedControlLine
     }
     private fun setUiEditingUnlocked(unlocked: Boolean) {
         isUiEditingUnlocked = unlocked
@@ -186,14 +187,15 @@ class MainActivity : AppCompatActivity() {
         }
         return config
     }
-    private fun applyAndSaveWeights(newConfig: WeightConfig, reason: String): Boolean {
+    private fun applyAndSaveWeights(newConfig: WeightConfig, reason: String, modeOverride: String = "MANUAL_OVERRIDE"): Boolean {
         if (!newConfig.isValid()) {
             Toast.makeText(this, "權重驗證失敗：各因子需介於 0~1000 且總和大於 0", Toast.LENGTH_SHORT).show()
             return false
         }
         val configToSave = newConfig.copy(
             version = currentWeights.version + 1,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            mode = modeOverride
         )
         val isSaved = weightManager.saveWeights(configToSave)
         if (isSaved) {
@@ -376,27 +378,50 @@ class MainActivity : AppCompatActivity() {
             appendLine("新權重 Top3/10/20: " + String.format(Locale.TAIWAN, "%.2f / %.2f / %.2f", res.bestOosTop3Hit, res.bestOosTop10Hit, res.bestOosTop20Hit))
             appendLine("OOS期數: " + res.oosPeriods + "；隨機基準: 0.75 / 2.50 / 5.00")
             appendLine()
-            append("推薦方案: A:" + res.bestWeights.wA + " B:" + res.bestWeights.wB + " C:" + res.bestWeights.wC + " D:" + res.bestWeights.wD + " E:" + res.bestWeights.wE + " F:" + res.bestWeights.wF + " G:" + res.bestWeights.wG + " H:" + res.bestWeights.wH + " I:" + res.bestWeights.wI)
+            appendLine("【Matched Calendar 同條件對照】")
+            appendLine("狀態：" + res.matchedControlStatus)
+            appendLine("勝場：vs Flat " + res.winVsFlat + "/" + res.matchedControlFoldCount +
+                " | vs Period " + res.winVsPeriod + "/" + res.matchedControlFoldCount)
+            appendLine("Model: " + String.format(Locale.TAIWAN, "%.3f", res.modelScore) +
+                " | Flat: " + String.format(Locale.TAIWAN, "%.3f", res.flatBaselineScore))
+            appendLine("Period: " + String.format(Locale.TAIWAN, "%.3f", res.periodBaselineScore) +
+                " | Model-Period: " + String.format(Locale.TAIWAN, "%.3f", res.modelMinusPeriodDelta))
+            appendLine()
+            appendLine("候選權重: A:" + res.candidateWeights.wA + " B:" + res.candidateWeights.wB +
+                " C:" + res.candidateWeights.wC + " D:" + res.candidateWeights.wD +
+                " E:" + res.candidateWeights.wE + " F:" + res.candidateWeights.wF +
+                " G:" + res.candidateWeights.wG + " H:" + res.candidateWeights.wH +
+                " I:" + res.candidateWeights.wI)
+            append("實際生效權重: A:" + res.bestWeights.wA + " B:" + res.bestWeights.wB +
+                " C:" + res.bestWeights.wC + " D:" + res.bestWeights.wD +
+                " E:" + res.bestWeights.wE + " F:" + res.bestWeights.wF +
+                " G:" + res.bestWeights.wG + " H:" + res.bestWeights.wH +
+                " I:" + res.bestWeights.wI)
         }
-        AlertDialog.Builder(this)
+        lastMatchedControlLine = "對照狀態：" + res.matchedControlStatus +
+            " | vs Flat: " + res.winVsFlat + "/" + res.matchedControlFoldCount +
+            " | vs Period: " + res.winVsPeriod + "/" + res.matchedControlFoldCount
+        populateWeightsToUI(currentWeights)
+
+        val builder = AlertDialog.Builder(this)
             .setTitle("🤖 歷史前向尋優結果")
             .setMessage(msg)
-            .setPositiveButton("套用最佳化權重") { _, _ ->
-                if (currentWeights.version != res.baseConfigVersion || currentWeights.updatedAt != res.baseConfigUpdatedAt) {
-                    AlertDialog.Builder(this)
-                        .setTitle("權重版本衝突警告")
-                        .setMessage("在最佳化測算期間，您已修改過權重設定 (目前為 v" + currentWeights.version + ")。\n若強制套用，將會覆蓋剛才的修改。是否仍要覆蓋套用？")
-                        .setPositiveButton("確認覆蓋") { _, _ ->
-                            applyAndSaveWeights(res.bestWeights, "最佳化權重")
-                        }
-                        .setNegativeButton("保留當前權重", null)
-                        .show()
+            .setNegativeButton("關閉", null)
+
+        if (res.matchedControlStatus == "PASS_MATCHED_CONTROL") {
+            builder.setPositiveButton("套用通過驗證的新權重") { _, _ ->
+                if (currentWeights.version != res.baseConfigVersion ||
+                    currentWeights.updatedAt != res.baseConfigUpdatedAt
+                ) {
+                    Toast.makeText(this, "基準權重已改變，請重新執行最佳化", Toast.LENGTH_LONG).show()
                 } else {
-                    applyAndSaveWeights(res.bestWeights, "最佳化權重")
+                    applyAndSaveWeights(res.bestWeights, "Matched Control 核准", "OPTIMIZED")
                 }
             }
-            .setNegativeButton("保留目前權重", null)
-            .show()
+        } else {
+            builder.setPositiveButton("保留原基準權重", null)
+        }
+        builder.show()
     }
     private fun recomputeFromLocalCache(
         freshStatus: BingoDataFetcher.Status? = null,
