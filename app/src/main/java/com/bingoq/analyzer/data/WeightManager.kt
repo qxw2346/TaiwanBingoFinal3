@@ -171,7 +171,16 @@ class WeightManager(context: Context) {
 
         val candidates = LinkedHashMap<String, WeightConfig>()
         fun addCandidate(candidate: WeightConfig) {
-            val safeCandidate = if (baseConfig.wD == 0) candidate.copy(wD = 0) else candidate
+            val safeCandidate = if (baseConfig.wD == 0) {
+                fromRaw(doubleArrayOf(
+                    candidate.wA.toDouble(), candidate.wB.toDouble(),
+                    candidate.wC.toDouble(), 0.0, candidate.wE.toDouble(),
+                    candidate.wF.toDouble(), candidate.wG.toDouble(),
+                    candidate.wH.toDouble(), candidate.wI.toDouble()
+                ))
+            } else {
+                candidate
+            }
             if (!safeCandidate.isValid()) return
             val key = listOf(safeCandidate.wA, safeCandidate.wB, safeCandidate.wC, safeCandidate.wD,
                 safeCandidate.wE, safeCandidate.wF, safeCandidate.wG, safeCandidate.wH, safeCandidate.wI).joinToString(":")
